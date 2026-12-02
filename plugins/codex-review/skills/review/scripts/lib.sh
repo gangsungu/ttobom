@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# stop-hook.sh · session-start.sh · review.sh가 함께 쓰는 함수 모음.
+# 함수 안에서 쓰는 CONFIG는 호출하는 스크립트가 정한다.
+
+CONFIG_REL=".claude/codex-review/config.json"
+
+# 경로를 D:/a/b 형식으로 변환한다. MSYS 경로(/d/a/b)와 역슬래시 경로를 모두 받는다.
+to_mixed() {
+    local p="${1//\\//}"
+    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$p"; else printf '%s\n' "$p"; fi
+}
+
+# 세션을 시작한 디렉터리. hook 입력의 cwd보다 CLAUDE_PROJECT_DIR을 먼저 본다.
+project_dir() {
+    local dir="${CLAUDE_PROJECT_DIR:-}"
+    [ -n "$dir" ] || dir="$(jq -r '.cwd // empty' <<< "$1" | tr -d '\r')"
+    [ -n "$dir" ] || dir="$PWD"
+    to_mixed "$dir"
+}
+
+# 시작 디렉터리부터 상위로 올라가며 설정 파일을 찾아 경로를 출력한다.
+# .claude를 .gitignore에 넣은 저장소는 worktree에 .claude가 없으므로, 못 찾으면 본 작업 트리에서도 찾는다.
+find_config() {
+    local start d common
+    start="$(cd "$1" 2>/dev/null && pwd)" || return 1
+    d="$start"
+    while :; do
+        if [ -f "$d/$CONFIG_REL" ]; then to_mixed "$d/$CONFIG_REL"; return 0; fi
+        [ "$d" = "$(dirname "$d")" ] && break
+        d="$(dirname "$d")"
+    done
+    common="$(git -C "$start" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+    d="$(dirname "$common")"
+    if [ -f "$d/$CONFIG_REL" ]; then to_mixed "$d/$CONFIG_REL"; return 0; fi
+    return 1
+}
+
+# 설정 값을 읽어 출력한다. 값이 없으면 둘째 인자를 기본값으로 출력한다.
+cfg_value() {
+    local v
+    v="$(jq -r "$1 // empty" "$CONFIG" | tr -d '\r')"
+    if [ -n "$v" ]; then printf '%s\n' "$v"; else printf '%s\n' "${2:-}"; fi
+}
+
+# 설정의 배열을 한 줄에 하나씩 출력한다. 배열이 비었으면 둘째 이후 인자를 기본값으로 출력한다.
+cfg_list() {
+    local v
+    v="$(jq -r "($1 // [])[]" "$CONFIG" | tr -d '\r')"
+    if [ -n "$v" ]; then printf '%s\n' "$v"; return; fi
+    shift
+    [ $# -gt 0 ] && printf '%s\n' "$@"
+    return 0
+}
+
+# 세션별 상태(점검 대상 목록 · 변경분 해시 · 세션 시작 커밋)를 저장하는 폴더.
+state_root() { to_mixed "${CLAUDE_PLUGIN_DATA:-$HOME/.claude/codex-review-data}/state"; }
+
+# 상태 파일 이름. 이름이 같은 저장소가 겹치지 않게 경로 해시를 붙인다.
+repo_key() {
+    printf '%s-%s\n' "$(basename "$1" | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')" \
+        "$(printf '%s' "${1,,}" | sha1sum | cut -c1-8)"
+}
+
+# 리뷰할 저장소 루트를 출력한다. 세션 디렉터리가 저장소 안이면 그 저장소 하나,
+# 아니면 바로 아래에 있는 저장소들이다(config에 repos가 있으면 그 목록만).
+candidate_repos() {
+    local project="$1" top r d repos
+    if top="$(git -C "$project" rev-parse --show-toplevel 2>/dev/null)"; then
+        to_mixed "$top"
+        return
+    fi
+    repos="$(cfg_list '.repos')"
+    if [ -n "$repos" ]; then
+        while IFS= read -r r; do
+            [ -e "$project/$r/.git" ] && to_mixed "$project/$r"
+        done <<< "$repos"
+    else
+        for d in "$project"/*/; do
+            [ -e "$d.git" ] && to_mixed "${d%/}"
+        done
+    fi
+    return 0
+}
+
+# 이 세션(서브에이전트 포함)이 편집 도구로 고친 파일 경로를 세션 기록에서 추출한다.
+# Read도 file_path를 받으므로 도구 이름으로 거른다.
+edited_paths() {
+    local transcript="$1"
+    [ -f "$transcript" ] || return 0
+    cat "$transcript" "${transcript%.jsonl}"/subagents/*.jsonl 2>/dev/null \
+        | grep -hE '"(file_path|notebook_path)"' \
+        | jq -rR 'fromjson? | select(.type == "assistant") | .message.content[]?
+                  | select(.type == "tool_use" and (.name == "Edit" or .name == "Write" or .name == "NotebookEdit"))
+                  | .input.file_path // .input.notebook_path // empty' \
+        | tr -d '\r' | tr '\\' '/'
+}
+
+# 표준 입력의 경로를 저장소별로 나눠 "저장소 루트<TAB>저장소 기준 경로"로 출력한다.
+# Windows 경로는 대소문자를 구분하지 않으므로 소문자로 비교한다.
+# MSYS의 sed는 UTF-8 로캘에서 한글 경로를 매칭하지 못한 적이 있어, 바이트 단위로 비교하도록 C 로캘에서 실행한다.
+map_to_repos() {
+    ROOTS="$1" LC_ALL=C awk '
+        BEGIN { n = split(ENVIRON["ROOTS"], r, "\n"); for (i = 1; i <= n; i++) lr[i] = tolower(r[i]) "/" }
+        {
+            lp = tolower($0); best = 0; blen = 0
+            for (i = 1; i <= n; i++)
+                if (r[i] != "" && index(lp, lr[i]) == 1 && length(lr[i]) > blen) { best = i; blen = length(lr[i]) }
+            if (best) print r[best] "\t" substr($0, blen + 1)
+        }' | LC_ALL=C sort -u
+}
+
+# 보고에 쓸 저장소 이름. 세션 디렉터리 아래에 있으면 상대 경로, 아니면 폴더 이름이다.
+repo_label() {
+    local root="$1" project="$2"
+    if [[ "${root,,}" == "${project,,}/"* ]]; then
+        printf '%s\n' "${root:${#project}+1}"
+    else
+        basename "$root"
+    fi
+}

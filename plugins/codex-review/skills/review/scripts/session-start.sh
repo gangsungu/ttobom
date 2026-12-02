@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SessionStart hook: config의 base가 session인 프로젝트에서 세션을 시작한 시점의 커밋을 저장소별로 기록한다.
+# Stop hook은 이 커밋과 비교해서, 세션 중에 커밋한 변경도 리뷰한다.
+# 이어 하기(resume) · 압축(compact)으로 다시 실행돼도 처음 기록을 유지한다.
+# stdout은 세션 컨텍스트에 들어가므로 아무것도 출력하지 않는다.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/lib.sh"
+
+INPUT="$(cat)"
+PROJECT="$(project_dir "$INPUT")"
+CONFIG="$(find_config "$PROJECT")" || exit 0
+[ "$(cfg_value '.base' head)" = "session" ] || exit 0
+
+STATE_DIR="$(state_root)/$(jq -r '.session_id // "unknown"' <<< "$INPUT" | tr -d '\r')"
+mkdir -p "$STATE_DIR" || exit 0
+while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    f="$STATE_DIR/$(repo_key "$root").start"
+    [ -s "$f" ] && continue
+    git -C "$root" rev-parse --verify -q HEAD > "$f" 2>/dev/null || rm -f "$f"
+done <<< "$(candidate_repos "$PROJECT")"
+exit 0

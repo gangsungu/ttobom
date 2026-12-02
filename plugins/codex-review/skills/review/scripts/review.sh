@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# 현재 저장소의 변경분을 scope별로 점검한다.
+# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [base-ref]
+#   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
+#   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
+#   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
+#   docs   그 밖의 문서는 Codex를 호출하지 않고 금지 항목(forbidden · 이메일)만 grep한다.
+#          문서는 판단 근거가 저장소 밖에 있는 경우가 많아 열린 리뷰의 효과가 낮다.
+# --fingerprint  점검하지 않고 변경분 해시만 출력한다. Stop hook이 같은 변경분을 다시 점검하지 않으려고 쓴다.
+# --print-prompt Codex에 보낼 프롬프트만 출력한다(설정 확인용).
+# --only         저장소 루트 기준 경로를 한 줄에 하나씩 적은 파일을 받아, 그 파일만 점검한다.
+# --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/codex-review/config.json을 찾는다.
+# 마지막 줄 출력: 결과 파일 경로 | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
+set -uo pipefail
+
+MODE=review
+SCOPE=code
+ONLY=""
+CONFIG=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --fingerprint) MODE=fingerprint; shift ;;
+        --print-prompt) MODE=prompt; shift ;;
+        --scope) SCOPE="$2"; shift 2 ;;
+        --only) ONLY="$2"; shift 2 ;;
+        --config) CONFIG="$2"; shift 2 ;;
+        *) break ;;
+    esac
+done
+BASE="${1:-HEAD}"
+case "$SCOPE" in
+    code|design|plan|docs) ;;
+    *) echo "알 수 없는 scope: $SCOPE" >&2; exit 2 ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/lib.sh"
+PROMPT_DIR="$SCRIPT_DIR/../prompts"
+
+# 아래에서 저장소 루트로 cd하므로 목록 파일 경로를 먼저 절대 경로로 바꾼다.
+if [ -n "$ONLY" ]; then
+    [ -f "$ONLY" ] || { echo "--only 목록 파일이 없다: $ONLY" >&2; exit 2; }
+    ONLY="$(cd "$(dirname "$ONLY")" && pwd)/$(basename "$ONLY")"
+fi
+
+TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 저장소 안에서 실행해야 한다" >&2; exit 2; }
+if [ -z "$CONFIG" ]; then
+    CONFIG="$(find_config "$TOP")" || { echo "설정 파일이 없다: $CONFIG_REL" >&2; exit 2; }
+fi
+CONFIG_DIR="$(cd "$(dirname "$CONFIG")" && pwd)"
+PROJECT_ROOT="$(cd "$CONFIG_DIR/../.." && pwd)"
+
+# 프로젝트에 prompt-<scope>.md가 있으면 그대로 쓰고, 없으면 플러그인 기본 프롬프트의
+# {{PROJECT_CONTEXT}} 줄을 context.md · context-<scope>.md 내용으로 채운다.
+build_prompt() {
+    if [ -f "$CONFIG_DIR/prompt-$SCOPE.md" ]; then
+        cat "$CONFIG_DIR/prompt-$SCOPE.md"
+        return
+    fi
+    local line ctx
+    ctx="$(cat "$CONFIG_DIR/context.md" "$CONFIG_DIR/context-$SCOPE.md" 2>/dev/null)"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$line" = "{{PROJECT_CONTEXT}}" ]; then
+            [ -z "$ctx" ] || printf '%s\n' "$ctx"
+        else
+            printf '%s\n' "$line"
+        fi
+    done < "$PROMPT_DIR/$SCOPE.md"
+}
+
+if [ "$MODE" = prompt ]; then
+    [ "$SCOPE" = docs ] && { echo "docs scope는 Codex를 호출하지 않는다" >&2; exit 2; }
+    build_prompt
+    exit 0
+fi
+
+# 결과는 config의 output(기본 .claude/codex-reviews, 프로젝트 루트 기준)에 저장한다.
+OUT_CFG="$(cfg_value '.output' .claude/codex-reviews)"
+case "$OUT_CFG" in
+    /*|[A-Za-z]:*) OUT_DIR="$(to_mixed "$OUT_CFG")" ;;
+    *) OUT_DIR="$(to_mixed "$PROJECT_ROOT/$OUT_CFG")" ;;
+esac
+
+# pathspec이 저장소 루트 기준이 되도록 한다.
+TOP="$(to_mixed "$TOP")"
+cd "$TOP" || exit 1
+
+# 자동 생성 파일은 리뷰할 내용이 없고 프롬프트만 길어지므로 제외한다.
+LOCK_EXCLUDES=(
+    ':(exclude)package-lock.json'
+    ':(exclude)yarn.lock'
+    ':(exclude)pnpm-lock.yaml'
+    ':(exclude)*.tsbuildinfo'
+    ':(exclude)*.lockfile'
+)
+
+# config의 exclude와, 저장소 안에 있는 결과 폴더 · 설정 폴더를 모든 scope에서 제외한다.
+EXCLUDES=()
+while IFS= read -r e; do
+    [ -n "$e" ] && EXCLUDES+=(":(exclude)$e")
+done < <(cfg_list '.exclude')
+for d in "$OUT_DIR" "$(to_mixed "$CONFIG_DIR")"; do
+    [[ "${d,,}" == "${TOP,,}/"* ]] && EXCLUDES+=(":(exclude)${d:${#TOP}+1}")
+done
+
+mapfile -t DESIGN_PATHS < <(cfg_list '.paths.design' docs/design)
+mapfile -t PLAN_PATHS < <(cfg_list '.paths.plan' docs/plan)
+
+case "$SCOPE" in
+    code)   PATHSPEC=(. "${LOCK_EXCLUDES[@]}" ':(exclude)*.md' ':(exclude)docs') ;;
+    design) PATHSPEC=("${DESIGN_PATHS[@]}") ;;
+    plan)   PATHSPEC=("${PLAN_PATHS[@]}") ;;
+    docs)
+        PATHSPEC=('*.md' 'docs')
+        for d in "${DESIGN_PATHS[@]}"; do PATHSPEC+=(":(exclude)$d"); done ;;
+esac
+PATHSPEC+=("${EXCLUDES[@]}")
+
+DIFF="$(mktemp)"
+PAT="$(mktemp)"
+trap 'rm -f "$DIFF" "$PAT"' EXIT
+
+# --only 목록에 있는 경로만 남긴다. 목록이 없으면 모두 통과시킨다.
+# Windows는 경로 대소문자를 가리지 않으므로 -i로 비교한다.
+only_filter() { if [ -n "$ONLY" ]; then grep -Fxif "$ONLY"; else cat; fi; }
+
+# 1) 추적 중인 파일의 변경
+if [ -z "$ONLY" ]; then
+    git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF"
+else
+    # scope 안에서 변경된 파일 중 목록에 있는 것만 diff한다.
+    # git이 한글 경로를 \355…처럼 이스케이프하면 목록과 맞지 않으므로 quotePath를 끈다.
+    mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" | only_filter)
+    [ ${#FILES[@]} -eq 0 ] || git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF"
+fi
+
+# 2) 추적하지 않는(untracked) 새 파일. git diff에는 나오지 않는다.
+#    git add -N은 인덱스를 변경하고, 나중에 되돌리다가 사용자가 스테이징한 내용까지 지울 수 있다.
+#    인덱스를 건드리지 않도록 --no-index로 diff를 만든다.
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    git diff --no-index /dev/null "$f" >> "$DIFF"
+done < <(git -c core.quotePath=false ls-files --others --exclude-standard -- "${PATHSPEC[@]}" | only_filter)
+
+[ -s "$DIFF" ] || { echo "EMPTY_DIFF"; exit 0; }
+[ "$MODE" = fingerprint ] && { sha256sum "$DIFF" | cut -d' ' -f1; exit 0; }
+
+# 월/일 폴더로 나눈다: <output>/2026-10/28/143647.md (scope가 code가 아니면 143647-design.md)
+NOW="$(date +%Y-%m/%d/%H%M%S)"
+DAY_DIR="$OUT_DIR/${NOW%/*}"
+STAMP="${NOW##*/}"
+[ "$SCOPE" = code ] || STAMP="$STAMP-$SCOPE"
+mkdir -p "$DAY_DIR"
+# 결과 폴더가 git 작업 트리 안에 있으면 폴더 전체를 git이 무시하게 한다.
+if [ ! -f "$OUT_DIR/.gitignore" ] && git -C "$OUT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    printf '*\n' > "$OUT_DIR/.gitignore"
+fi
+OUT="$DAY_DIR/$STAMP.md"
+
+if [ "$SCOPE" = docs ]; then
+    # 추가된 줄에서 config의 forbidden 패턴과, 예시가 아닌 이메일 주소를 찾는다.
+    jq -r '(.forbidden // [])[] | "\(.label)\t\(.pattern)"' "$CONFIG" | tr -d '\r' > "$PAT"
+    EMAIL="$(jq -r 'if .emailCheck == false then 0 else 1 end' "$CONFIG" | tr -d '\r')"
+    HITS="$(awk -F'\t' -v email="$EMAIL" '
+        FILENAME == ARGV[1] { if ($2 != "") { n++; lab[n] = $1; pat[n] = $2 }; next }
+        /^\+\+\+ / { file = substr($0, 7); next }
+        /^\+/ {
+            line = substr($0, 2)
+            for (i = 1; i <= n; i++) if (line ~ pat[i]) { print file ": [" lab[i] "] " line; next }
+            if (email == 1 && line ~ /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z][A-Za-z]+/ \
+                && line !~ /@(example\.|[a-z]\.com)/) print file ": [email] " line
+        }' "$PAT" "$DIFF")"
+    [ -n "$HITS" ] || { echo "CLEAN"; exit 0; }
+    cp "$DIFF" "$DAY_DIR/$STAMP.diff"
+    printf '%s\n' "$HITS" > "$OUT"
+    echo "$OUT"
+    exit 0
+fi
+
+# 리뷰 근거를 함께 남긴다. 나중에 지적이 무엇을 보고 나온 것인지 확인할 수 있다.
+cp "$DIFF" "$DAY_DIR/$STAMP.diff"
+
+mapfile -t CODEX_ARGS < <(cfg_list '.codexArgs')
+{ build_prompt; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
+  | codex exec "${CODEX_ARGS[@]}" - > "$OUT" 2> "$DAY_DIR/$STAMP.err"
+echo "$OUT"
