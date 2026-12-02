@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 현재 저장소의 변경분을 scope별로 점검한다.
-# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [base-ref]
+# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [base-ref]
 #   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
 #   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
 #   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
@@ -10,13 +10,15 @@
 # --print-prompt Codex에 보낼 프롬프트만 출력한다(설정 확인용).
 # --only         저장소 루트 기준 경로를 한 줄에 하나씩 적은 파일을 받아, 그 파일만 점검한다.
 # --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/codex-review/config.json을 찾는다.
-# 마지막 줄 출력: 결과 파일 경로 | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
+# --timeout      Codex 실행 한 번의 시간 제한(초). 생략하면 config의 codexTimeout(기본 600)을 쓴다.
+# 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
 set -uo pipefail
 
 MODE=review
 SCOPE=code
 ONLY=""
 CONFIG=""
+TIMEOUT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --fingerprint) MODE=fingerprint; shift ;;
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
         --scope) SCOPE="$2"; shift 2 ;;
         --only) ONLY="$2"; shift 2 ;;
         --config) CONFIG="$2"; shift 2 ;;
+        --timeout) TIMEOUT="$2"; shift 2 ;;
         *) break ;;
     esac
 done
@@ -181,6 +184,15 @@ fi
 cp "$DIFF" "$DAY_DIR/$STAMP.diff"
 
 mapfile -t CODEX_ARGS < <(cfg_list '.codexArgs')
+[ -n "$TIMEOUT" ] || TIMEOUT="$(cfg_value '.codexTimeout' 600)"
+ERR="$DAY_DIR/$STAMP.err"
 { build_prompt; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
-  | codex exec "${CODEX_ARGS[@]}" - > "$OUT" 2> "$DAY_DIR/$STAMP.err"
+  | timeout "$TIMEOUT" codex exec "${CODEX_ARGS[@]}" - > "$OUT" 2> "$ERR"
+rc=$?
+# 시간 초과(124)나 오류로 끝났거나 결과가 비었으면 실패로 알린다.
+if [ "$rc" -ne 0 ] || [ ! -s "$OUT" ]; then
+    [ "$rc" -eq 124 ] && printf '\ncodex exec가 %s초 안에 끝나지 않아 중단했다.\n' "$TIMEOUT" >> "$ERR"
+    echo "FAILED $OUT"
+    exit 0
+fi
 echo "$OUT"
