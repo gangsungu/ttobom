@@ -1,10 +1,89 @@
 # work_claude_kit
 
-여러 프로젝트에서 같이 쓰는 Claude Code 플러그인을 모은 marketplace 저장소다.
+Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 Codex CLI로 교차 리뷰하는 `codex-review` 하나가 들어 있다.
 
-| 플러그인 | 하는 일 |
-|---|---|
-| `codex-review` | Claude Code가 고친 파일을 Codex CLI로 교차 리뷰한다 |
+## 배경
+
+프로젝트를 넘겨받을 인수업체가 모든 변경을 PR로 올려 리뷰받기를 요구했다.
+PR을 올리기 전에 다른 모델(Codex)의 리뷰를 한 번 더 거치기로 했지만, 매번 직접 호출하다 보니 자주 빠뜨렸다.
+그래서 Claude Code가 응답을 마칠 때마다 리뷰가 자동으로 실행되게 만들었고, 다른 프로젝트에서도 쓰려고 플러그인으로 분리했다.
+
+## 동작 흐름
+
+```mermaid
+flowchart TD
+    S["SessionStart<br/>세션 시작 커밋 기록<br/>(base가 session일 때)"] --> W["Claude 작업<br/>Edit · Write"]
+    W --> P["Stop<br/>응답 종료"]
+    P --> C{"config.json이<br/>있는가"}
+    C -- 없음 --> E["종료"]
+    C -- 있음 --> F["세션 기록에서<br/>고친 파일 추출"]
+    F --> D["scope별 diff와<br/>해시 계산"]
+    D --> H{"직전 리뷰와<br/>해시가 같은가"}
+    H -- 같음 --> E
+    H -- 다름 --> X["Codex 리뷰<br/>codex exec"]
+    X --> V["Claude가 판정 표 작성<br/>수용 · 반박 · 보류"]
+    V --> A["사용자 승인"]
+    A -- 승인한 항목만 고침 --> W
+```
+
+리뷰는 변경 종류(scope)별로 나눠 실행한다.
+
+| scope | 대상 | 점검 방법 |
+|---|---|---|
+| `code` | 코드(`*.md` · `docs/` 제외) | Codex가 리뷰한다 |
+| `design` | `paths.design` | Codex가 설계 문서의 서술을 코드와 대조한다 |
+| `plan` | `paths.plan` | Codex가 계획서를 코드 · 설계 문서 · git 이력과 대조한다. 수동으로만 실행한다 |
+| `docs` | 그 밖의 문서 | 금지 패턴과 이메일 주소를 grep한다. Codex를 호출하지 않는다 |
+
+## 설계 결정
+
+### 1. 오케스트레이션 도구 대신 Stop hook을 쓴다
+
+이 플러그인은 Claude가 고친 코드를 IDE에서 직접 열어 확인한 뒤 커밋하는 작업 방식을 전제로 한다. 리뷰 결과도 그 흐름 안에서, 작업하던 대화로 바로 들어와야 판단하기 쉽다.
+리뷰와 수정을 여러 에이전트가 이어서 처리하는 오케스트레이션 도구는 이런 작업 방식과 맞지 않았다. 중간 결과를 IDE에서 확인하며 진행하기보다 단계를 한 번에 이어 가는 데 맞춰져 있기 때문이다.
+Stop hook은 평소 쓰는 세션을 그대로 두고, 응답이 끝나는 시점에만 리뷰를 끼워 넣는다. 수동 호출을 빠뜨리던 문제도 함께 해결된다.
+
+### 2. 자동 수정 대신 판정과 사람의 승인을 거친다
+
+Codex는 diff와 저장소 파일만 보고 판단한다. 팀이 정한 정책, PR을 머지하는 순서, 일부러 남긴 중복 같은 맥락은 모른다. 그래서 그럴듯하지만 이 프로젝트에는 맞지 않는 지적이 섞인다.
+
+실제로 이런 지적이 있었다. 백엔드 응답에 필드가 없어 화면 계산이 `NaN`이 되니, 프런트엔드에 기본값을 두라는 [높음] 지적이었다.
+하지만 그 필드는 먼저 머지될 백엔드 PR이 추가한다. 임시 기본값을 두면 나중에 두 쪽의 계약이 어긋나도 드러나지 않는다. Claude는 이 지적을 [반박]으로 판정했다.
+
+자동으로 고쳤다면 이런 지적까지 코드에 들어가고, 리뷰 반영이 작업 커밋에 섞였을 것이다.
+그래서 Claude는 지적마다 [수용] · [반박] · [보류]와 근거를 표로 남기기만 한다. 코드는 사용자가 승인한 항목만 다음 턴에 고친다.
+
+### 3. 세션 기록에서 이 세션이 고친 파일만 고른다
+
+같은 작업 폴더에서 백엔드 세션과 프런트엔드 세션을 동시에 띄워 작업하는 경우가 많다.
+작업 트리의 변경 전체를 리뷰하면 한 세션의 Stop hook이 다른 세션이 고치고 있는 파일까지 리뷰한다. 같은 변경을 두 세션이 각각 리뷰하고, 그 파일을 모르는 세션이 판정까지 내리게 된다.
+그래서 세션 기록(transcript)에서 Edit · Write · NotebookEdit 호출의 `file_path`만 모아 리뷰 대상으로 삼는다. 서브에이전트의 기록도 함께 읽는다.
+
+### 4. `git add -N` 대신 `git diff --no-index`로 새 파일의 diff를 만든다
+
+추적하지 않는(untracked) 새 파일은 `git diff`에 나오지 않는다. 흔히 쓰는 방법은 `git add -N`으로 인덱스에 등록한 뒤 diff를 만드는 것이다.
+하지만 이 방법은 사용자의 인덱스를 바꾼다. 리뷰가 끝난 뒤 되돌리다가 사용자가 스테이징해 둔 내용까지 지울 수도 있다.
+커밋할 파일을 직접 골라 스테이징하는 작업 방식에서는 리뷰가 인덱스를 건드리면 안 된다. 그래서 새 파일은 `git diff --no-index /dev/null <파일>`로 인덱스 없이 diff를 만든다.
+
+## 데이터 흐름
+
+이 플러그인을 쓰면 코드가 외부 서비스(OpenAI)로 전송된다.
+
+- Codex CLI는 기본 프롬프트, `context.md`, 이 세션이 고친 파일의 diff를 OpenAI로 보낸다.
+- Codex는 맥락을 파악하고 중복 코드를 찾으려고 저장소의 다른 파일도 읽는다. 읽은 내용도 OpenAI로 전송된다. `exclude`는 diff에서만 빼므로, Codex가 그 파일을 직접 열 수는 있다.
+- 리뷰 결과, diff, 실행 로그는 로컬 결과 폴더에만 저장한다. 플러그인은 Codex CLI 말고는 데이터를 어디에도 보내지 않는다.
+- Codex는 기본 설정에서 읽기 전용 샌드박스로 실행된다. 다만 지금은 스크립트가 이 값을 고정하지 않는다(한계 11).
+
+회사 코드에 쓰기 전에 외부 AI 서비스로 코드를 보내도 되는지 사내 정책부터 확인한다.
+보내면 안 되는 코드가 있는 저장소에는 설정 파일을 두지 않는다. 설정 파일이 없으면 hook은 아무것도 하지 않는다.
+
+## 요구 사항
+
+- Claude Code(플러그인과 hook을 지원하는 버전)
+- bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`. Windows에서는 Git Bash로 실행한다.
+- 로그인까지 마친 Codex CLI
+
+Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile`이 없고 `sha1sum` · `sha256sum`도 없어서 그대로는 동작하지 않는다. Linux에서는 아직 시험하지 않았다.
 
 ## 설치
 
@@ -14,56 +93,39 @@ claude plugin marketplace add <경로>
 claude plugin install codex-review@claude-kit
 ```
 
-모든 프로젝트에 설치해도 설정 파일(`.claude/codex-review/config.json`)이 없는 프로젝트에서는 hook이 실행되지 않는다.
+모든 프로젝트에 설치해도 설정 파일이 없는 프로젝트에서는 hook이 실행되지 않는다.
 특정 프로젝트에만 설치하려면 그 프로젝트 폴더에서 두 명령에 `--scope local`을 붙인다.
 
-## codex-review
+설치한 뒤에는 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 직접 실행하려면 `/codex-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 
-Claude가 작성한 코드를 다른 모델인 Codex가 한 번 더 리뷰한다.
-bash 4 이상, `jq`, 로그인한 Codex CLI가 필요하다. Windows에서는 Git Bash로 실행한다.
+## 설정
 
-### 사용법
+1. 프로젝트 루트에 `.claude/codex-review/` 폴더를 만든다.
+2. [`config.example.json`](plugins/codex-review/examples/config.example.json)을 `config.json`으로, [`context.example.md`](plugins/codex-review/examples/context.example.md)를 `context.md`로 복사한 뒤 프로젝트에 맞게 고친다.
+   예시는 한 저장소 안에 `backend/`(Spring Boot)와 `frontend/`(React)를 둔 구성이다.
+3. 결과 폴더가 저장소 안에 있으면 스크립트가 그 안에 `.gitignore`(`*`)를 만든다.
 
-Claude가 응답을 마칠 때마다 Stop hook이 이번 세션에서 Edit · Write · NotebookEdit로 고친 파일을 리뷰한다.
-지적이 있으면 Claude가 결과 파일을 읽고 지적마다 수용 · 반박 · 보류를 판정해 보고한다. 코드는 사용자가 승인한 항목만 다음 턴에 고친다.
+### `config.json`
 
-직접 실행하려면 `/codex-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
-
-### 동작 방식
-
-1. 세션 기록에서 편집 도구로 고친 파일을 추출해 git 저장소별로 나눈다. 같은 폴더에서 다른 세션이 고친 파일은 대상에서 빠진다.
-2. scope마다 그 파일들의 diff를 만들고, 해시를 직전 리뷰와 비교한다. 변경분이 달라진 scope만 리뷰한다.
-3. 프롬프트와 diff를 `codex exec`에 넘기고 결과를 `<output>/YYYY-MM/DD/HHMMSS.md`에 저장한다. 같은 이름으로 리뷰 근거인 `.diff`와 실행 로그인 `.err`도 남긴다.
-4. Stop hook이 `decision: block`으로 결과 파일 목록을 Claude에 넘긴다. Claude는 같은 턴을 이어 가며 결과를 정리한다.
-
-| scope | 대상 | 점검 방법 |
-|---|---|---|
-| `code` | 코드(`*.md` · `docs/` 제외) | Codex 리뷰 |
-| `design` | `paths.design` | Codex가 문서의 서술을 코드와 대조한다 |
-| `plan` | `paths.plan` | Codex가 계획서를 코드 · 설계 문서 · git 이력과 대조한다. 수동으로만 실행한다 |
-| `docs` | 그 밖의 문서 | 금지 패턴과 이메일 주소를 grep한다. Codex를 호출하지 않는다 |
-
-### 설정: `.claude/codex-review/config.json`
-
-모든 키를 생략할 수 있으며, 빈 객체 `{}`만 두어도 기본값으로 동작한다.
+모든 키를 생략할 수 있다. 빈 객체 `{}`만 두어도 기본값으로 동작한다.
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `repos` | 바로 아래 저장소 전부 | 세션 폴더가 git 저장소가 아닐 때(BE · FE 저장소 분리 등) 리뷰할 하위 저장소 |
+| `repos` | 바로 아래 저장소 전부 | 세션 폴더가 git 저장소가 아닐 때 리뷰할 하위 저장소. 백엔드와 프런트엔드를 별도 저장소로 둔 경우에 쓴다 |
 | `stopScopes` | `["code"]` | Stop hook이 실행할 scope. `code` · `design` · `docs` 중에서 고른다 |
 | `base` | `"head"` | `head`는 커밋 전 변경만 리뷰한다. `session`은 세션을 시작한 커밋부터 리뷰하므로, Claude가 세션 중에 커밋하는 프로젝트에 맞다 |
-| `output` | `".claude/codex-reviews"` | 결과 폴더(프로젝트 기준). 저장소 안에 있으면 `.gitignore`(`*`)를 만든다 |
-| `exclude` | `[]` | 모든 scope에서 제외할 pathspec. 예: `"lms"`, `"*.properties"` |
-| `paths.design` · `paths.plan` | `docs/design` · `docs/plan` | 설계 문서와 계획서 경로 |
-| `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `{ "label": "…", "pattern": "awk 정규식" }` |
+| `output` | `".claude/codex-reviews"` | 결과 폴더. 상대 경로는 프로젝트 루트 기준이다 |
+| `exclude` | `[]` | 모든 scope의 diff에서 제외할 pathspec |
+| `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
+| `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |
 | `emailCheck` | `true` | `docs` scope에서 예시가 아닌 이메일 주소를 찾는다 |
-| `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예: `["-c", "model_reasoning_effort=high"]` |
+| `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예시 파일은 추론 강도를 높이는 값을 넣었다 |
 
 ### 프롬프트
 
-프롬프트 파일은 설정 파일과 같은 폴더(`.claude/codex-review/`)에 둔다.
+프롬프트 파일은 설정 파일과 같은 폴더에 둔다.
 
-- `context.md`: 스택 · 도메인 규칙처럼 Codex가 알아야 할 프로젝트 정보. 모든 scope의 기본 프롬프트에 들어간다. `context-<scope>.md`는 해당 scope에만 들어간다.
+- `context.md`: 스택, 규칙, 심각도 기준처럼 Codex가 알아야 할 프로젝트 정보다. 모든 scope의 기본 프롬프트에 들어간다. `context-<scope>.md`는 해당 scope에만 들어간다.
 - `prompt-<scope>.md`: 이 파일이 있으면 기본 프롬프트(`plugins/codex-review/skills/review/prompts/`) 대신 그대로 쓴다.
 
 조합된 프롬프트는 저장소 루트에서 확인할 수 있다.
@@ -81,9 +143,57 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
   | CODEX_REVIEW_DRY_RUN=1 bash plugins/codex-review/skills/review/scripts/stop-hook.sh
 ```
 
-### 주의할 점
+## 샘플 출력
 
-- Codex CLI는 프롬프트와 diff를 OpenAI로 보낸다. 맥락을 파악하려고 저장소의 다른 파일도 읽을 수 있다(읽기 전용 샌드박스). 외부로 보내면 안 되는 코드가 있는 프로젝트에는 설정 파일을 두지 않는다.
-- 자동 리뷰는 편집 도구로 고친 파일만 대상으로 한다. Bash로 고친 파일은 수동으로 리뷰한다.
-- `base`가 `session`이어도 세션 중에 브랜치를 바꾸면 커밋 전 변경만 리뷰한다.
-- Windows(Git Bash)에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile`이 없고 `sha1sum` · `sha256sum`도 없어서 그대로는 동작하지 않는다.
+실제 리뷰 결과와 그 결과에 대한 판정 표다. 프로젝트 고유 이름과 작업 번호만 바꿨다.
+
+### Codex 리뷰 결과
+
+결과 파일 `<output>/YYYY-MM/DD/HHMMSS.md`의 내용이다.
+
+```markdown
+### [중간] 가입 미완료 회원은 로그인 후 인증 화면으로 돌아오지 못한다
+- 위치: src/pages/auth/VerifyEmailPage.tsx:30
+- 문제: 새 인증 화면은 `RequireAuth`의 로그인 복귀에 의존하지만, 기존 로그인 처리는 가입 미완료 회원을 가입 폼으로 보내므로 인증이 실행되지 않는다.
+- 근거: `profileCompleted=false`인 회원이 로그아웃 상태에서 인증 링크를 열면 로그인으로 이동한다. 이후 `src/pages/auth/LoginPage.tsx:41–45`는 일부 링크만 복귀 예외로 인정하고, 가입 폼으로 이동하면서 `verifyToken`이 담긴 state도 전달하지 않는다. 새 테스트는 로그인 화면을 `<p>`로 대체해 이 흐름을 검증하지 않는다.
+- 제안: 이메일 인증 링크도 로그인 후 원래 화면으로 복귀하도록 연결하고, 실제 로그인 페이지를 포함한 가입 미완료 회원 테스트를 추가한다.
+
+### [낮음] 새 인증 요청에 대응하는 백엔드 엔드포인트가 현재 저장소에 없다
+- 위치: src/member/myInfoApi.ts:76
+- 문제: 추가한 `POST /members/me/email-verification`을 처리할 API가 현재 백엔드에 없어 실제 서버에서는 인증을 완료할 수 없다.
+- 근거: 백엔드 전체 검색 결과 해당 매핑이 없으며, `backend/src/main/java/com/example/member/controller/MemberController.java:97` 부근에는 재발송 API만 존재한다. 새 테스트는 인증 성공 응답을 모킹한다. 별도 BE PR에서 구현·배포할 예정인지는 확인되지 않아 통합 시점의 영향은 불확실하다.
+- 제안: 해당 인증 API를 제공하는 BE 변경을 선행 의존성으로 확인하고 실제 서버와 연동 검증한다.
+```
+
+### Claude의 판정 표
+
+| 항목 | 판정 | 근거 |
+|---|---|---|
+| [중간] 가입 미완료 회원이 로그인한 뒤 인증 화면으로 돌아오지 못함 (`VerifyEmailPage.tsx:30`) | **[수용]** | 앞의 리뷰들과 같은 지적입니다. 다음 작업 항목에서 `LoginPage`가 가입 폼보다 인증 링크 화면으로 먼저 돌아가게 고치고, 실제 로그인 화면을 연결한 테스트를 추가합니다. |
+| [낮음] `POST /members/me/email-verification`을 처리할 BE API가 아직 없음 (`myInfoApi.ts:76`) | **[보류]** | 사실이지만 계획서에 이미 들어 있는 의존 관계입니다. 프런트엔드 PR은 백엔드 PR 다음에 올리고, 백엔드의 인증 확인 API는 아직 시작하지 않았습니다. 그 API가 나오면 실제 컨트롤러 · 에러 코드 · DTO와 대조하고, e2e로 실제 서버와 연결해 확인합니다. |
+
+## 알려진 한계와 로드맵
+
+실제 사용 기록(Codex 실행 723건)과 외부 리뷰에서 찾은 한계다.
+
+| # | 한계 | 영향 | 로드맵 |
+|---|---|---|---|
+| 1 | Codex 실행마다 시간 제한이 없고, 변경분 해시를 Codex 실행 전에 기록한다 | hook이 1800초 제한에 걸리면 이미 끝난 리뷰 결과도 Claude에 전달되지 않는다. 실패한 변경분은 내용이 바뀌기 전까지 다시 리뷰하지 않는다. 가장 오래 걸린 실행은 292초였고, 실패는 2%였다 | 1단계 |
+| 2 | 기본 프롬프트 파일이 CRLF면 `{{PROJECT_CONTEXT}}` 줄을 찾지 못한다 | `context.md`가 빠진 채 리뷰된다. 지금은 `.gitattributes`로 LF를 고정해서 발생하지 않는다 | 2단계 |
+| 3 | 지난 판정을 다음 리뷰에 넘기지 않는다 | 한 줄만 고쳐도 그 scope의 diff 전체를 다시 리뷰하고, [반박]한 지적이 또 나온다. 같은 지적이 연속 세 번 나온 적이 있다 | 3단계 |
+| 4 | 편집 도구로 고친 파일만 대상으로 한다 | Bash(`rm`, `git mv`, `sed -i`, 코드 생성 스크립트)로 바꾼 파일은 빠진다. 편집 도구로 고친 적이 있는 파일을 지운 경우는 삭제로 잡힌다 | 4단계 |
+| 5 | `base`가 `session`일 때 세션 시작 커밋이 HEAD의 조상이 아니면 커밋 전 변경만 리뷰한다 | 시작 커밋을 amend하거나 rebase로 다시 쓰면 세션 중에 커밋한 변경이 리뷰에서 빠진다. 브랜치를 바꾼 경우와 구분하지 못한다 | 4단계 |
+| 6 | 결과 파일 이름을 초 단위 시각과 scope로만 정한다 | 두 세션이나 두 저장소의 리뷰가 같은 초에 시작되면 결과를 덮어쓴다 | 2단계 |
+| 7 | diff 크기에 상한이 없다 | 큰 생성 파일을 Write로 만들면 그대로 프롬프트에 들어간다. 지금까지 435KB까지는 정상적으로 리뷰됐다 | 5단계 |
+| 8 | `review.sh`가 일찍 실패해 해시가 비어도 경고 없이 넘어간다 | 그 턴의 리뷰가 빠진 것을 알 수 없다 | 2단계 |
+| 9 | 오래된 상태 폴더를 지울 때 폴더의 수정 시각을 본다. 상태 파일을 덮어써도 이 시각은 바뀌지 않는다 | 15일 넘게 쉬었던 세션을 이어 하면 첫 Stop에서 자기 상태 폴더를 지운다. 그 턴의 리뷰를 건너뛰고, 세션 시작 커밋도 잃는다 | 2단계 |
+| 10 | 지적이 없어도 결과를 Claude에 넘겨 턴을 이어 가게 한다 | 실제 결과의 52%가 "없음"이었다. 그때마다 "지적 없음" 한 줄을 쓰려고 턴을 하나 더 쓴다 | 1단계 |
+| 11 | Codex 샌드박스를 스크립트에서 고정하지 않는다 | 기본값은 읽기 전용이지만, Codex 설정에 다른 `sandbox_mode`가 있으면 리뷰어가 파일을 쓸 수 있다 | 2단계 |
+
+### 로드맵
+
+1. **Stop hook 출력 정리:** 지적이 없으면 턴을 이어 가지 않고 사용자에게만 알린다(10). Codex 실행마다 시간 제한을 두고, 실패한 변경분은 다음 Stop에서 한 번 더 시도한다(1).
+2. **작은 수정:** 샌드박스를 `read-only`로 고정한다(11). 프롬프트 줄 끝의 CR을 지운다(2). Stop마다 상태 폴더의 시각을 갱신한다(9). 해시가 비면 경고를 남긴다(8). 결과 파일 이름에 저장소 구분자를 넣는다(6).
+3. **지난 판정 넘기기:** Claude가 판정 표를 결과 파일 옆에 저장하고, 다음 리뷰 프롬프트에 붙인다(3).
+4. **`base: session` 보강:** 세션을 시작할 때 브랜치 이름도 기록해, 같은 브랜치에서 이력만 바뀐 경우에는 merge-base와 비교한다(5). 이 세션이 고친 파일과 같은 폴더에서 지우거나 이름을 바꾼 파일을 대상에 추가한다(4).
+5. **diff 크기 상한:** 상한을 넘으면 큰 파일부터 빼고, 뺐다는 사실을 프롬프트에 적는다(7).
