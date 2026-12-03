@@ -99,9 +99,15 @@ claude plugin install cross-review@claude-kit
 특정 프로젝트에만 설치하려면 그 프로젝트 폴더에서 두 명령에 `--scope local`을 붙인다.
 플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사된다. 로컬 폴더를 marketplace로 등록했더라도, 저장소를 고친 내용은 다시 설치하거나 갱신해야 반영된다.
 
-설치한 뒤에는 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+설치한 뒤 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 
 ## 설정
+
+`/cross-review:setup [프로젝트 폴더]`를 입력하면 Claude가 프로젝트를 조사해 `config.json`과 `context.md` 초안을 만든다. 키마다 근거를 붙여 초안을 보여 주고, 사용자가 확인하면 파일을 쓴다. 설정이 이미 있으면 새로 만들지 않고 무엇을 바꿀지 묻는다.
+조사는 [`survey.sh`](plugins/cross-review/skills/setup/scripts/survey.sh)가 맡는다. 저장소 구성과 `Co-Authored-By: Claude` 꼬리말이 붙은 커밋 수를 확인하고, 비밀 값이 있을 수 있는 파일, 저장소에 커밋된 빌드 결과물, 규칙 문서를 찾는다. 비밀 값은 출력하지 않고 값으로 보이는 줄의 개수만 센다.
+서비스의 목적이나 다른 시스템과 같이 쓰는 DB 같은 업무 맥락은 코드로 알 수 없으므로 Claude가 사용자에게 묻는다.
+
+직접 만들려면 다음 순서를 따른다.
 
 1. 프로젝트 루트에 `.claude/cross-review/` 폴더를 만든다.
 2. [`config.example.json`](plugins/cross-review/examples/config.example.json)을 `config.json`으로, [`context.example.md`](plugins/cross-review/examples/context.example.md)를 `context.md`로 복사한 뒤 프로젝트에 맞게 고친다.
