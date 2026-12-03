@@ -14,7 +14,7 @@ allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scripts/review.sh *) Read
    - `--scope design`: 설계 문서를 코드와 대조한다.
    - `--scope docs`: 그 밖의 문서에서 금지 항목만 찾는다. 문서에는 열린 리뷰를 맡기지 않는다.
    - `--scope plan`: 계획서를 코드 · 설계 문서 · 진행 이력과 대조한다. Stop hook에서는 실행하지 않으므로 계획서를 확정하기 전에 직접 실행한다.
-   - "설정 파일이 없다"가 나오면 `.claude/cross-review/config.json`이 필요하다고 알리고 멈춘다.
+   - "설정 파일이 없다"가 나오면 `.claude/cross-review/config.json`이 필요하고 `/cross-review:setup`으로 만들 수 있다고 알린 뒤 멈춘다.
 2. 출력이 `EMPTY_DIFF`면 변경분이 없다고 보고하고 멈춘다.
    `FAILED <경로>`면 같은 이름의 `.err`를 읽어 실패 원인(시간 초과, 인증 만료, `codexArgs`의 샌드박스 인자 등)을 보고하고 멈춘다.
    아니면 출력된 경로의 리뷰 파일을 읽는다. 같은 이름의 `.diff`는 리뷰 근거(지적이 무엇을
