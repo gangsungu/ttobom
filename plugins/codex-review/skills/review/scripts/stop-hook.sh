@@ -2,7 +2,7 @@
 # Stop hook: Claude가 응답을 마칠 때 이 세션이 편집 도구로 고친 파일을 scope별로 점검한다.
 # 프로젝트에 .claude/codex-review/config.json이 있을 때만 실행한다.
 # 직전 점검 이후 변경분이 달라진 scope만 다시 점검한다. 지적이 있는 결과만 Claude에게 넘기고,
-# 지적 없음 · 실패 · 시간 부족은 사용자에게만 알린다(systemMessage).
+# 지적 없음 · 실패 · 시간 부족은 사용자에게만 알린다(systemMessage). 알림 첫 줄에 결과를 쓴다.
 # CODEX_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다(동작 확인용).
 set -uo pipefail
 
@@ -28,6 +28,8 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     STATE_DIR="$START_DIR"
     mkdir -p "$STATE_DIR"
+    # 상태 파일을 덮어써도 폴더 시각은 바뀌지 않는다. 오래 쉬었다 이어 한 세션의 폴더가 아래에서 지워지지 않도록 갱신한다.
+    touch "$STATE_DIR"
     # 2주 넘게 갱신되지 않은 세션 상태는 지운다.
     find "$STATE_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf -- {} + 2>/dev/null
 fi
@@ -58,7 +60,12 @@ base_for() {
 }
 
 REVIEWS=()  # 지적이 있어 Claude가 판정할 결과
-NOTES=()    # 사용자에게만 알릴 결과
+FAILS=()    # 리뷰하지 못한 결과(실패 · 변경분 계산 실패)
+DEFERS=()   # 시간이 부족해 다음 Stop으로 미룬 결과
+OKS=()      # 지적이 없는 저장소 · scope
+# 오류 파일의 첫 줄. 비어 있으면 그렇다고 적는다.
+first_err() { local m; m="$(head -n 1 "$1" 2>/dev/null | tr -d '\r')"; printf '%s' "${m:-오류 메시지 없음}"; }
+join_by() { local d="$1" out="$2" x; shift 2; for x in "$@"; do out="$out$d$x"; done; printf '%s' "$out"; }
 while IFS= read -r root; do
     [ -n "$root" ] || continue
     key="$(repo_key "$root")"
@@ -72,9 +79,15 @@ while IFS= read -r root; do
         sed 's/^/  file /' "$only"
     fi
     for scope in "${SCOPES[@]}"; do
-        fp="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --fingerprint --scope "$scope" --only "$only" "$base")"
+        errf="$STATE_DIR/$key.$scope.stderr"
+        fp="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --fingerprint --scope "$scope" --only "$only" "$base" 2> "$errf")"
         if [ "$DRY_RUN" = 1 ]; then
             printf '  %s %s\n' "$scope" "$fp"
+            continue
+        fi
+        if [ -z "$fp" ]; then
+            # review.sh가 해시를 내기 전에 끝났다. 빈 값끼리 비교하면 리뷰할 변경분이 없는 것으로 보고 넘어가게 된다.
+            FAILS+=("$label $scope: 변경분을 계산하지 못해 리뷰하지 않았다($(first_err "$errf"))")
             continue
         fi
         state="$STATE_DIR/$key.$scope"
@@ -89,28 +102,34 @@ while IFS= read -r root; do
             left=$((BUDGET - SECONDS))
             if [ "$left" -lt "$MIN_RUN" ]; then
                 # 해시를 기록하지 않았으므로 다음 Stop에서 이 변경분을 리뷰한다.
-                NOTES+=("$label $scope: 시간이 부족해 다음 응답이 끝날 때 리뷰한다")
+                DEFERS+=("$label $scope: 시간이 부족해 다음 응답이 끝날 때 리뷰한다")
                 continue
             fi
             args=(--timeout "$((left < CODEX_TIMEOUT ? left : CODEX_TIMEOUT))")
         fi
         # 같은 변경분을 매 턴 다시 리뷰하지 않도록 실행 전에 기록한다.
         printf '%s' "$fp" > "$state"
-        out="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --scope "$scope" --only "$only" ${args[@]+"${args[@]}"} "$base" | tail -n 1)"
+        out="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --scope "$scope" --only "$only" ${args[@]+"${args[@]}"} "$base" 2> "$errf" | tail -n 1)"
         case "$out" in
             CLEAN)
-                NOTES+=("$label $scope: 지적 없음") ;;
-            "FAILED "*)
+                OKS+=("$label $scope") ;;
+            ""|"FAILED "*)
+                # Codex가 실패했거나(FAILED) review.sh가 결과 경로를 내기 전에 끝났다(빈 출력).
+                if [ -n "$out" ]; then
+                    why="같은 이름의 .err 참고: ${out#FAILED }"
+                else
+                    why="review.sh 오류: $(first_err "$errf")"
+                fi
                 if [ "$prev" = "FAILED:$fp" ]; then
-                    NOTES+=("$label $scope: Codex 실행이 다시 실패했다. 같은 이름의 .err를 확인한다(${out#FAILED })")
+                    FAILS+=("$label $scope: 리뷰가 다시 실패했다($why)")
                 else
                     # 사용량 제한이나 인증 만료처럼 일시적인 실패일 수 있어 다음 Stop에서 한 번 더 시도한다.
                     printf 'FAILED:%s' "$fp" > "$state"
-                    NOTES+=("$label $scope: Codex 실행이 실패해 다음 응답이 끝날 때 한 번 더 시도한다(${out#FAILED })")
+                    FAILS+=("$label $scope: 리뷰가 실패해 다음 응답이 끝날 때 한 번 더 시도한다($why)")
                 fi ;;
             *)
                 if [ "$(tr -d '[:space:]' < "$out" 2>/dev/null)" = "없음" ]; then
-                    NOTES+=("$label $scope: 지적 없음")
+                    OKS+=("$label $scope")
                 else
                     REVIEWS+=("$label $scope: $out")
                 fi ;;
@@ -118,11 +137,25 @@ while IFS= read -r root; do
     done
 done <<< "$(printf '%s\n' "$OWNED" | cut -f1 | LC_ALL=C sort -u)"
 
-[ ${#REVIEWS[@]} -eq 0 ] && [ ${#NOTES[@]} -eq 0 ] && exit 0
+[ $(( ${#REVIEWS[@]} + ${#FAILS[@]} + ${#DEFERS[@]} + ${#OKS[@]} )) -eq 0 ] && exit 0
 
+# 알림은 첫 줄만 보고 넘기기 쉬우므로 첫 줄에 결과를 바로 쓴다.
+# 모두 지적 없음이면 한 줄로 끝내고, 그 밖의 결과가 섞이면 첫 줄에 종류별 건수를, 아래에 내용을 쓴다.
+# 지적 있음만 있으면 Claude가 이어서 보고하므로 따로 알리지 않는다.
 MSG=""
-[ ${#NOTES[@]} -eq 0 ] || MSG="Codex 교차 리뷰
-$(printf -- '- %s\n' "${NOTES[@]}")"
+if [ $(( ${#REVIEWS[@]} + ${#FAILS[@]} + ${#DEFERS[@]} )) -eq 0 ]; then
+    MSG="Codex 교차 리뷰: 지적 없음($(join_by ' · ' "${OKS[@]}"))"
+elif [ $(( ${#FAILS[@]} + ${#DEFERS[@]} + ${#OKS[@]} )) -gt 0 ]; then
+    parts=()
+    [ ${#REVIEWS[@]} -eq 0 ] || parts+=("지적 있음 ${#REVIEWS[@]}")
+    [ ${#FAILS[@]} -eq 0 ] || parts+=("실패 ${#FAILS[@]}")
+    [ ${#DEFERS[@]} -eq 0 ] || parts+=("미룸 ${#DEFERS[@]}")
+    [ ${#OKS[@]} -eq 0 ] || parts+=("지적 없음 ${#OKS[@]}")
+    lines=(${FAILS[@]+"${FAILS[@]}"} ${DEFERS[@]+"${DEFERS[@]}"})
+    for o in ${OKS[@]+"${OKS[@]}"}; do lines+=("$o: 지적 없음"); done
+    MSG="Codex 교차 리뷰: $(join_by ' · ' "${parts[@]}")
+$(printf -- '- %s\n' "${lines[@]}")"
+fi
 
 # 지적이 없으면 Claude의 턴을 이어 가지 않고 사용자에게만 보여 준다.
 if [ ${#REVIEWS[@]} -eq 0 ]; then

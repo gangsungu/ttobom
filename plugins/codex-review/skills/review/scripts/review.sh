@@ -63,6 +63,8 @@ build_prompt() {
     local line ctx
     ctx="$(cat "$CONFIG_DIR/context.md" "$CONFIG_DIR/context-$SCOPE.md" 2>/dev/null)"
     while IFS= read -r line || [ -n "$line" ]; do
+        # 편집기가 CRLF로 저장해도 자리 표시 줄을 찾도록 줄 끝의 CR을 지운다.
+        line="${line%$'\r'}"
         if [ "$line" = "{{PROJECT_CONTEXT}}" ]; then
             [ -z "$ctx" ] || printf '%s\n' "$ctx"
         else
@@ -158,7 +160,19 @@ mkdir -p "$DAY_DIR"
 if [ ! -f "$OUT_DIR/.gitignore" ] && git -C "$OUT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     printf '*\n' > "$OUT_DIR/.gitignore"
 fi
-OUT="$DAY_DIR/$STAMP.md"
+
+# 다른 세션이나 저장소의 리뷰가 같은 초에 시작돼도 덮어쓰지 않도록 결과 파일을 O_EXCL로 만든다.
+# 이름이 이미 있으면 143647-2.md처럼 번호를 붙인다. 같은 이름의 .diff · .err도 이 이름을 따른다.
+reserve_out() {
+    local stem="$DAY_DIR/$STAMP" n=1
+    until ( set -o noclobber; : > "$stem.md" ) 2>/dev/null; do
+        n=$((n + 1))
+        [ "$n" -le 100 ] || { echo "결과 파일 이름을 정하지 못했다: $DAY_DIR/$STAMP" >&2; exit 1; }
+        stem="$DAY_DIR/$STAMP-$n"
+    done
+    OUT="$stem.md"
+    STEM="$stem"
+}
 
 if [ "$SCOPE" = docs ]; then
     # 추가된 줄에서 config의 forbidden 패턴과, 예시가 아닌 이메일 주소를 찾는다.
@@ -174,20 +188,32 @@ if [ "$SCOPE" = docs ]; then
                 && line !~ /@(example\.|[a-z]\.com)/) print file ": [email] " line
         }' "$PAT" "$DIFF")"
     [ -n "$HITS" ] || { echo "CLEAN"; exit 0; }
-    cp "$DIFF" "$DAY_DIR/$STAMP.diff"
+    reserve_out
+    cp "$DIFF" "$STEM.diff"
     printf '%s\n' "$HITS" > "$OUT"
     echo "$OUT"
     exit 0
 fi
 
+reserve_out
 # 리뷰 근거를 함께 남긴다. 나중에 지적이 무엇을 보고 나온 것인지 확인할 수 있다.
-cp "$DIFF" "$DAY_DIR/$STAMP.diff"
+cp "$DIFF" "$STEM.diff"
+ERR="$STEM.err"
 
 mapfile -t CODEX_ARGS < <(cfg_list '.codexArgs')
 [ -n "$TIMEOUT" ] || TIMEOUT="$(cfg_value '.codexTimeout' 600)"
-ERR="$DAY_DIR/$STAMP.err"
+# 리뷰어는 읽기 전용 샌드박스에서만 실행한다. -s를 앞에 고정하면 codexArgs의 -c sandbox_mode는 무시된다.
+# 샌드박스를 바꾸거나 끄는 인자는 실행하지 않고 실패로 알린다. -sworkspace-write처럼 붙여 쓴 형태도 막는다.
+for a in ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"}; do
+    case "$a" in
+        -s|-s?*|--sandbox|--sandbox=*|--full-auto|--dangerously-bypass-approvals-and-sandbox|--yolo)
+            printf 'codexArgs에 샌드박스를 바꾸는 인자(%s)가 있어 실행하지 않았다. 리뷰는 읽기 전용 샌드박스에서만 실행한다.\n' "$a" > "$ERR"
+            echo "FAILED $OUT"
+            exit 0 ;;
+    esac
+done
 { build_prompt; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
-  | timeout "$TIMEOUT" codex exec "${CODEX_ARGS[@]}" - > "$OUT" 2> "$ERR"
+  | timeout "$TIMEOUT" codex exec -s read-only ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} - > "$OUT" 2> "$ERR"
 rc=$?
 # 시간 초과(124)나 오류로 끝났거나 결과가 비었으면 실패로 알린다.
 if [ "$rc" -ne 0 ] || [ ! -s "$OUT" ]; then
