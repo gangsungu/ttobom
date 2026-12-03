@@ -9,7 +9,7 @@
 # --fingerprint  점검하지 않고 변경분 해시만 출력한다. Stop hook이 같은 변경분을 다시 점검하지 않으려고 쓴다.
 # --print-prompt Codex에 보낼 프롬프트만 출력한다(설정 확인용).
 # --only         저장소 루트 기준 경로를 한 줄에 하나씩 적은 파일을 받아, 그 파일만 점검한다.
-# --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/codex-review/config.json을 찾는다.
+# --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/cross-review/config.json을 찾는다.
 # --timeout      Codex 실행 한 번의 시간 제한(초). 생략하면 config의 codexTimeout(기본 600)을 쓴다.
 # 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
 set -uo pipefail
@@ -79,8 +79,8 @@ if [ "$MODE" = prompt ]; then
     exit 0
 fi
 
-# 결과는 config의 output(기본 .claude/codex-reviews, 프로젝트 루트 기준)에 저장한다.
-OUT_CFG="$(cfg_value '.output' .claude/codex-reviews)"
+# 결과는 config의 output(기본 .claude/cross-reviews, 프로젝트 루트 기준)에 저장한다.
+OUT_CFG="$(cfg_value '.output' .claude/cross-reviews)"
 case "$OUT_CFG" in
     /*|[A-Za-z]:*) OUT_DIR="$(to_mixed "$OUT_CFG")" ;;
     *) OUT_DIR="$(to_mixed "$PROJECT_ROOT/$OUT_CFG")" ;;

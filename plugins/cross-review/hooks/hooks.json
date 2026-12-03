@@ -1,5 +1,5 @@
 {
-  "description": "Codex 교차 리뷰: 세션 시작 커밋 기록, 응답 종료 시 자동 리뷰(.claude/codex-review/config.json이 있는 프로젝트만)",
+  "description": "교차 리뷰: 세션 시작 커밋 기록, 응답 종료 시 자동 리뷰(.claude/cross-review/config.json이 있는 프로젝트만)",
   "hooks": {
     "SessionStart": [
       {
@@ -19,7 +19,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/stop-hook.sh\"",
             "timeout": 1800,
-            "statusMessage": "Codex 교차 리뷰 실행 중…"
+            "statusMessage": "교차 리뷰 실행 중…"
           }
         ]
       }

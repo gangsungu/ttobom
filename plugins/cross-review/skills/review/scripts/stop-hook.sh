@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Stop hook: Claude가 응답을 마칠 때 이 세션이 편집 도구로 고친 파일을 scope별로 점검한다.
-# 프로젝트에 .claude/codex-review/config.json이 있을 때만 실행한다.
+# 프로젝트에 .claude/cross-review/config.json이 있을 때만 실행한다.
 # 직전 점검 이후 변경분이 달라진 scope만 다시 점검한다. 지적이 있는 결과만 Claude에게 넘기고,
 # 지적 없음 · 실패 · 시간 부족은 사용자에게만 알린다(systemMessage). 알림 첫 줄에 결과를 쓴다.
-# CODEX_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다(동작 확인용).
+# CROSS_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다(동작 확인용).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
-DRY_RUN="${CODEX_REVIEW_DRY_RUN:-0}"
+DRY_RUN="${CROSS_REVIEW_DRY_RUN:-0}"
 
 INPUT="$(cat)"
 # 결과를 분류하느라 이어진 턴이면 다시 점검하지 않는다(무한 반복 방지).
@@ -42,8 +42,8 @@ BASE_MODE="$(cfg_value '.base' head)"
 CODEX_TIMEOUT="$(cfg_value '.codexTimeout' 600)"
 # hooks.json의 timeout(1800초)에 걸리면 이미 끝난 결과도 전달하지 못한다.
 # 그보다 먼저 끝나도록 Codex 실행마다 남은 시간에 맞춰 시간 제한을 줄이고, 남은 시간이 너무 적으면 다음 Stop으로 미룬다.
-BUDGET="${CODEX_REVIEW_BUDGET:-1680}"
-MIN_RUN="${CODEX_REVIEW_MIN_RUN:-120}"
+BUDGET="${CROSS_REVIEW_BUDGET:-1680}"
+MIN_RUN="${CROSS_REVIEW_MIN_RUN:-120}"
 
 # base가 session이면 세션 시작 커밋과 비교해서, 세션 중에 커밋한 변경도 리뷰한다.
 # 그 커밋이 지금 HEAD의 조상이 아니면(브랜치를 바꿨으면) 커밋 전 변경만 본다.
@@ -144,7 +144,7 @@ done <<< "$(printf '%s\n' "$OWNED" | cut -f1 | LC_ALL=C sort -u)"
 # 지적 있음만 있으면 Claude가 이어서 보고하므로 따로 알리지 않는다.
 MSG=""
 if [ $(( ${#REVIEWS[@]} + ${#FAILS[@]} + ${#DEFERS[@]} )) -eq 0 ]; then
-    MSG="Codex 교차 리뷰: 지적 없음($(join_by ' · ' "${OKS[@]}"))"
+    MSG="교차 리뷰: 지적 없음($(join_by ' · ' "${OKS[@]}"))"
 elif [ $(( ${#FAILS[@]} + ${#DEFERS[@]} + ${#OKS[@]} )) -gt 0 ]; then
     parts=()
     [ ${#REVIEWS[@]} -eq 0 ] || parts+=("지적 있음 ${#REVIEWS[@]}")
@@ -153,7 +153,7 @@ elif [ $(( ${#FAILS[@]} + ${#DEFERS[@]} + ${#OKS[@]} )) -gt 0 ]; then
     [ ${#OKS[@]} -eq 0 ] || parts+=("지적 없음 ${#OKS[@]}")
     lines=(${FAILS[@]+"${FAILS[@]}"} ${DEFERS[@]+"${DEFERS[@]}"})
     for o in ${OKS[@]+"${OKS[@]}"}; do lines+=("$o: 지적 없음"); done
-    MSG="Codex 교차 리뷰: $(join_by ' · ' "${parts[@]}")
+    MSG="교차 리뷰: $(join_by ' · ' "${parts[@]}")
 $(printf -- '- %s\n' "${lines[@]}")"
 fi
 
@@ -164,7 +164,7 @@ if [ ${#REVIEWS[@]} -eq 0 ]; then
 fi
 
 LIST="$(printf -- '- %s\n' "${REVIEWS[@]}")"
-REASON="자동 교차 점검이 끝났다. codex-review:review 스킬 절차 2~4단계를 따른다.
+REASON="자동 교차 점검이 끝났다. cross-review:review 스킬 절차 2~4단계를 따른다.
 $LIST
 scope별로 결과 파일을 읽는다(같은 이름의 .diff는 리뷰 근거).
 - code: 코드 리뷰. 지적마다 항목 / 판정([수용]|[반박]|[보류]) / 근거 1~2문장 표로 정리한다.

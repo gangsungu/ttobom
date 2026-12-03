@@ -2,7 +2,7 @@
 # stop-hook.sh · session-start.sh · review.sh가 함께 쓰는 함수 모음.
 # 함수 안에서 쓰는 CONFIG는 호출하는 스크립트가 정한다.
 
-CONFIG_REL=".claude/codex-review/config.json"
+CONFIG_REL=".claude/cross-review/config.json"
 
 # 경로를 D:/a/b 형식으로 변환한다. MSYS 경로(/d/a/b)와 역슬래시 경로를 모두 받는다.
 to_mixed() {
@@ -53,7 +53,7 @@ cfg_list() {
 }
 
 # 세션별 상태(점검 대상 목록 · 변경분 해시 · 세션 시작 커밋)를 저장하는 폴더.
-state_root() { to_mixed "${CLAUDE_PLUGIN_DATA:-$HOME/.claude/codex-review-data}/state"; }
+state_root() { to_mixed "${CLAUDE_PLUGIN_DATA:-$HOME/.claude/cross-review-data}/state"; }
 
 # 상태 파일 이름. 이름이 같은 저장소가 겹치지 않게 경로 해시를 붙인다.
 repo_key() {

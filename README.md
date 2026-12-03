@@ -1,6 +1,6 @@
 # work_claude_kit
 
-Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 Codex CLI로 교차 리뷰하는 `codex-review` 하나가 들어 있다.
+Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 다른 모델로 교차 리뷰하는 `cross-review` 하나가 들어 있다. 리뷰어는 지금 Codex CLI를 쓴다.
 
 ## 배경
 
@@ -92,18 +92,19 @@ Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile
 ```bash
 # <경로>: 이 저장소를 받은 로컬 경로, 또는 GitHub의 owner/repo
 claude plugin marketplace add <경로>
-claude plugin install codex-review@claude-kit
+claude plugin install cross-review@claude-kit
 ```
 
 모든 프로젝트에 설치해도 설정 파일이 없는 프로젝트에서는 hook이 실행되지 않는다.
 특정 프로젝트에만 설치하려면 그 프로젝트 폴더에서 두 명령에 `--scope local`을 붙인다.
+플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사된다. 로컬 폴더를 marketplace로 등록했더라도, 저장소를 고친 내용은 다시 설치하거나 갱신해야 반영된다.
 
-설치한 뒤에는 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/codex-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+설치한 뒤에는 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 
 ## 설정
 
-1. 프로젝트 루트에 `.claude/codex-review/` 폴더를 만든다.
-2. [`config.example.json`](plugins/codex-review/examples/config.example.json)을 `config.json`으로, [`context.example.md`](plugins/codex-review/examples/context.example.md)를 `context.md`로 복사한 뒤 프로젝트에 맞게 고친다.
+1. 프로젝트 루트에 `.claude/cross-review/` 폴더를 만든다.
+2. [`config.example.json`](plugins/cross-review/examples/config.example.json)을 `config.json`으로, [`context.example.md`](plugins/cross-review/examples/context.example.md)를 `context.md`로 복사한 뒤 프로젝트에 맞게 고친다.
    예시는 한 저장소 안에 `backend/`(Spring Boot)와 `frontend/`(React)를 둔 구성이다.
 3. 결과 폴더가 저장소 안에 있으면 스크립트가 그 안에 `.gitignore`(`*`)를 만든다.
 
@@ -116,7 +117,7 @@ claude plugin install codex-review@claude-kit
 | `repos` | 바로 아래 저장소 전부 | 세션 폴더가 git 저장소가 아닐 때 리뷰할 하위 저장소. 백엔드와 프런트엔드를 별도 저장소로 둔 경우에 쓴다 |
 | `stopScopes` | `["code"]` | Stop hook이 실행할 scope. `code` · `design` · `docs` 중에서 고른다 |
 | `base` | `"head"` | `head`는 커밋 전 변경만 리뷰한다. `session`은 세션을 시작한 커밋부터 리뷰하므로, Claude가 세션 중에 커밋하는 프로젝트에 맞다 |
-| `output` | `".claude/codex-reviews"` | 결과 폴더. 상대 경로는 프로젝트 루트 기준이다. 결과 파일 이름은 `YYYY-MM/DD/HHMMSS.md`이고, code 외의 scope는 `HHMMSS-<scope>.md`다. 같은 이름이 이미 있으면 `HHMMSS-2.md`처럼 번호를 붙인다 |
+| `output` | `".claude/cross-reviews"` | 결과 폴더. 상대 경로는 프로젝트 루트 기준이다. 결과 파일 이름은 `YYYY-MM/DD/HHMMSS.md`이고, code 외의 scope는 `HHMMSS-<scope>.md`다. 같은 이름이 이미 있으면 `HHMMSS-2.md`처럼 번호를 붙인다 |
 | `exclude` | `[]` | 모든 scope의 diff에서 제외할 pathspec |
 | `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
 | `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |
@@ -129,7 +130,7 @@ claude plugin install codex-review@claude-kit
 프롬프트 파일은 설정 파일과 같은 폴더에 둔다.
 
 - `context.md`: 스택, 규칙, 심각도 기준처럼 Codex가 알아야 할 프로젝트 정보다. 모든 scope의 기본 프롬프트에 들어간다. `context-<scope>.md`는 해당 scope에만 들어간다.
-- `prompt-<scope>.md`: 이 파일이 있으면 기본 프롬프트(`plugins/codex-review/skills/review/prompts/`) 대신 그대로 쓴다.
+- `prompt-<scope>.md`: 이 파일이 있으면 기본 프롬프트(`plugins/cross-review/skills/review/prompts/`) 대신 그대로 쓴다.
 
 조합된 프롬프트는 저장소 루트에서 확인할 수 있다.
 
@@ -139,11 +140,11 @@ bash <플러그인 경로>/skills/review/scripts/review.sh --print-prompt --scop
 
 ### 동작 확인
 
-`CODEX_REVIEW_DRY_RUN=1`을 주면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다.
+`CROSS_REVIEW_DRY_RUN=1`을 주면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다.
 
 ```bash
 echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로젝트 폴더>"}' \
-  | CODEX_REVIEW_DRY_RUN=1 bash plugins/codex-review/skills/review/scripts/stop-hook.sh
+  | CROSS_REVIEW_DRY_RUN=1 bash plugins/cross-review/skills/review/scripts/stop-hook.sh
 ```
 
 ## 샘플 출력
@@ -185,7 +186,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 4 | 편집 도구로 고친 파일만 대상으로 한다 | Bash(`rm`, `git mv`, `sed -i`, 코드 생성 스크립트)로 바꾼 파일은 빠진다. 편집 도구로 고친 적이 있는 파일을 지운 경우는 삭제로 잡힌다 | 4단계 |
 | 5 | `base`가 `session`일 때 세션 시작 커밋이 HEAD의 조상이 아니면 커밋 전 변경만 리뷰한다 | 시작 커밋을 amend하거나 rebase로 다시 쓰면 세션 중에 커밋한 변경이 리뷰에서 빠진다. 브랜치를 바꾼 경우와 구분하지 못한다 | 4단계 |
 | 7 | diff 크기에 상한이 없다 | 큰 생성 파일을 Write로 만들면 그대로 프롬프트에 들어간다. 지금까지 435KB까지는 정상적으로 리뷰됐다 | 5단계 |
-| 13 | 리뷰어가 Codex CLI로 고정되어 있다 | 다른 회사의 모델(Gemini 등)을 리뷰어로 쓰거나 Codex와 함께 쓸 수 없다. Codex를 실행하는 곳은 `review.sh`의 한 줄뿐이다. 하지만 읽기 전용 검사, 설정 키 `codexArgs` · `codexTimeout`, 플러그인과 설정 폴더 이름 `codex-review`가 모두 Codex를 전제로 한다 | 6단계 |
+| 13 | 리뷰어가 Codex CLI로 고정되어 있다 | 다른 회사의 모델(Gemini 등)을 리뷰어로 쓰거나 Codex와 함께 쓸 수 없다. Codex를 실행하는 곳은 `review.sh`의 한 줄뿐이다. 하지만 읽기 전용 검사와 설정 키 `codexArgs` · `codexTimeout`이 Codex를 전제로 한다 | 6단계 |
 
 ### 해결한 한계
 
@@ -198,7 +199,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 9 | 오래된 상태 폴더를 지울 때 폴더의 수정 시각을 봤다. 상태 파일을 덮어써도 이 시각은 바뀌지 않아, 15일 넘게 쉬었던 세션을 이어 하면 첫 Stop에서 자기 상태 폴더를 지웠다 | Stop마다 이 세션의 상태 폴더 시각을 갱신한 뒤 오래된 폴더를 지운다 |
 | 10 | 지적이 없어도 결과를 Claude에 넘겨 턴을 이어 가게 했다. 실제 결과의 52%가 "없음"이었다 | 지적이 있는 결과만 Claude에 넘긴다. 지적 없음, 실패, 미룸은 `systemMessage`로 사용자에게만 알린다 |
 | 11 | Codex 샌드박스를 스크립트에서 고정하지 않았다. Codex 설정에 다른 `sandbox_mode`가 있으면 리뷰어가 파일을 쓸 수 있었다 | `codex exec -s read-only`로 실행한다. `-s`가 `-c sandbox_mode`보다 우선하는 것은 실제 Codex로 확인했다. 샌드박스를 바꾸거나 끄는 인자가 `codexArgs`에 있으면 실행하지 않는다 |
-| 12 | 지적이 없을 때의 알림이 눈에 잘 띄지 않았다. 알림 첫 줄은 "Codex 교차 리뷰"뿐이고 결과는 다음 줄에 있었다 | 알림 첫 줄에 결과를 쓴다. 모두 지적 없음이면 `Codex 교차 리뷰: 지적 없음(backend code)`처럼 한 줄로 끝낸다. 실패나 미룸이 섞이면 첫 줄에 종류별 건수를 쓰고 아래에 내용을 쓴다. 리뷰가 답변 뒤 1~2분 걸리는 점은 그대로여서, 알림 자체를 놓칠 수는 있다 |
+| 12 | 지적이 없을 때의 알림이 눈에 잘 띄지 않았다. 알림 첫 줄은 "Codex 교차 리뷰"뿐이고 결과는 다음 줄에 있었다 | 알림 첫 줄에 결과를 쓴다. 모두 지적 없음이면 `교차 리뷰: 지적 없음(backend code)`처럼 한 줄로 끝낸다. 실패나 미룸이 섞이면 첫 줄에 종류별 건수를 쓰고 아래에 내용을 쓴다. 리뷰가 답변 뒤 1~2분 걸리는 점은 그대로여서, 알림 자체를 놓칠 수는 있다 |
 
 ### 로드맵
 
@@ -207,4 +208,4 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 3. **지난 판정 넘기기:** Claude가 판정 표를 결과 파일 옆에 저장하고, 다음 리뷰 프롬프트에 붙인다(3).
 4. **`base: session` 보강:** 세션을 시작할 때 브랜치 이름도 기록해, 같은 브랜치에서 이력만 바뀐 경우에는 merge-base와 비교한다(5). 이 세션이 고친 파일과 같은 폴더에서 지우거나 이름을 바꾼 파일을 대상에 추가한다(4).
 5. **diff 크기 상한:** 상한을 넘으면 큰 파일부터 빼고, 뺐다는 사실을 프롬프트에 적는다(7).
-6. **리뷰어 분리와 이름 정리:** config에서 리뷰어를 고르고, 리뷰어마다 실행 명령 · 인자 · 시간 제한을 따로 둔다(13). 붙일 CLI는 대화 없이 한 번 실행되고, 프롬프트를 stdin으로 받고, 최종 답만 stdout으로 내보내야 한다. 읽기 전용을 보장하는 방법은 CLI마다 다르다. 그래서 리뷰어마다 파일 쓰기와 명령 실행을 막는 인자를 고정하고, 그 설정을 바꾸는 인자는 거부한다. 리뷰어를 둘 이상 쓰면 hook 시간 예산 안에 끝나도록 병렬로 실행하고 결과 파일도 리뷰어별로 나눈다. 겹치는 지적은 판정 단계에서 하나로 합친다. 플러그인 · 스킬 · 설정 폴더 · 설정 키 이름에서도 Codex를 뺀다. 이름을 바꾸면 설치한 프로젝트마다 다시 설치하고 설정 폴더를 옮겨야 한다. 그래서 다른 프로젝트에 설치하기 전에 바꾼다.
+6. **리뷰어 분리와 이름 정리:** config에서 리뷰어를 고르고, 리뷰어마다 실행 명령 · 인자 · 시간 제한을 따로 둔다(13). 붙일 CLI는 대화 없이 한 번 실행되고, 프롬프트를 stdin으로 받고, 최종 답만 stdout으로 내보내야 한다. 읽기 전용을 보장하는 방법은 CLI마다 다르다. 그래서 리뷰어마다 파일 쓰기와 명령 실행을 막는 인자를 고정하고, 그 설정을 바꾸는 인자는 거부한다. 리뷰어를 둘 이상 쓰면 hook 시간 예산 안에 끝나도록 병렬로 실행하고 결과 파일도 리뷰어별로 나눈다. 겹치는 지적은 판정 단계에서 하나로 합친다. 설정 키 이름에서도 Codex를 뺀다. 플러그인 · 스킬 · 설정 폴더 이름은 다른 프로젝트에 설치하기 전에 `cross-review`로 바꿨다(0.2.0).
