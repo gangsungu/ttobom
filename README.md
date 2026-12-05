@@ -77,6 +77,7 @@ Codex는 diff와 저장소 파일만 보고 판단한다. 팀이 정한 정책, 
 - Codex는 맥락을 파악하고 중복 코드를 찾으려고 저장소의 다른 파일도 읽는다. 읽은 내용도 OpenAI로 전송된다. `exclude`는 diff에서만 빼므로, Codex가 그 파일을 직접 열 수는 있다.
 - 리뷰 결과, diff, 실행 로그는 로컬 결과 폴더에만 저장한다. 플러그인은 Codex CLI 말고는 데이터를 어디에도 보내지 않는다.
 - Codex는 읽기 전용 샌드박스에서만 실행한다. 스크립트가 `-s read-only`를 고정하고, `codexArgs`에 샌드박스를 바꾸는 인자가 있으면 리뷰를 실행하지 않는다.
+- 승인 정책도 `-c approval_policy="never"`로 고정한다. 리뷰어는 샌드박스 밖 실행을 요청하지 않으므로, PC마다 다른 Codex 승인 설정이 리뷰에 끼어들지 않는다. `codexArgs`에 승인 정책을 바꾸는 인자가 있으면 리뷰를 실행하지 않는다.
 
 회사 코드에 쓰기 전에 외부 AI 서비스로 코드를 보내도 되는지 사내 정책부터 확인한다.
 보내면 안 되는 코드가 있는 저장소에는 설정 파일을 두지 않는다. 설정 파일이 없으면 hook은 아무것도 하지 않는다.
@@ -135,7 +136,7 @@ hook이 쓰는 도구(`jq` · `sha1sum` · `sha256sum` · `codex`)가 PATH에 �
 | `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
 | `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |
 | `emailCheck` | `true` | `docs` scope에서 예시가 아닌 이메일 주소를 찾는다 |
-| `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예시 파일은 추론 강도를 높이는 값을 넣었다. 샌드박스를 바꾸는 인자(`-s` · `--sandbox` · `--full-auto` 등)가 있으면 리뷰를 실행하지 않고 실패로 알린다 |
+| `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예시 파일은 추론 강도를 높이는 값을 넣었다. 샌드박스를 바꾸는 인자(`-s` · `--sandbox` · `--full-auto` · `--approve-for-me` 등)나 승인 정책을 바꾸는 인자(`-c approval_policy=…`)가 있으면 리뷰를 실행하지 않고 실패로 알린다 |
 | `codexTimeout` | `600` | Codex 실행 한 번의 시간 제한(초). Stop hook은 hook 제한 시간(1800초) 안에 끝나도록 남은 시간에 맞춰 이 값을 더 줄인다 |
 
 ### 프롬프트
@@ -214,6 +215,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 11 | Codex 샌드박스를 스크립트에서 고정하지 않았다. Codex 설정에 다른 `sandbox_mode`가 있으면 리뷰어가 파일을 쓸 수 있었다 | `codex exec -s read-only`로 실행한다. `-s`가 `-c sandbox_mode`보다 우선하는 것은 실제 Codex로 확인했다. 샌드박스를 바꾸거나 끄는 인자가 `codexArgs`에 있으면 실행하지 않는다 |
 | 12 | 지적이 없을 때의 알림이 눈에 잘 띄지 않았다. 알림 첫 줄은 "Codex 교차 리뷰"뿐이고 결과는 다음 줄에 있었다 | 알림 첫 줄에 결과를 쓴다. 모두 지적 없음이면 `교차 리뷰: 지적 없음(backend code)`처럼 한 줄로 끝낸다. 실패나 미룸이 섞이면 첫 줄에 종류별 건수를 쓰고 아래에 내용을 쓴다. 리뷰가 답변 뒤 1~2분 걸리는 점은 그대로여서, 알림 자체를 놓칠 수는 있다 |
 | 14 | 설정 파일이 있어도 `jq` 같은 필요한 도구가 PATH에 없으면 hook이 아무 메시지 없이 끝났다. 새 PC에서 jq를 설치하기 전에 띄운 Claude Code는 바뀐 PATH를 물려받지 못해 리뷰가 한 번도 실행되지 않았는데, 알림이 없어 원인을 찾기 어려웠다 | 설정 파일이 있으면 SessionStart hook과 Stop hook이 먼저 도구를 확인하고, 없는 도구를 `systemMessage`로 알린다. jq가 없어도 알릴 수 있도록 JSON을 직접 만든다. codex가 없으면 code · design 리뷰를 실패로 알리되 해시를 기록하지 않아, 설치한 뒤 다음 Stop에서 그 변경분을 리뷰한다 |
+| 15 | Codex 승인 정책을 스크립트에서 고정하지 않았다. Codex 기본값(`on-request`)인 PC에서는 `codex exec`가 승인 요청을 받는 즉시 거절한다는 경고를 `.err`마다 남겼고, 승인 처리 방식이 PC마다 Codex 설정에 따라 달랐다. `codexArgs`의 `--approve-for-me`는 샌드박스를 `workspace-write`로 바꾸는데도 막지 않았다 | `codex exec -s read-only -c approval_policy="never"`로 실행한다. 실제 Codex에서 `approval: never`로 실행되고 경고가 사라지는 것을 확인했다. 승인 정책을 바꾸는 인자와 `--approve-for-me`가 `codexArgs`에 있으면 실행하지 않는다 |
 
 ### 로드맵
 

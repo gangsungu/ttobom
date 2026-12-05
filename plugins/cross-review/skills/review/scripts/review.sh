@@ -204,16 +204,24 @@ mapfile -t CODEX_ARGS < <(cfg_list '.codexArgs')
 [ -n "$TIMEOUT" ] || TIMEOUT="$(cfg_value '.codexTimeout' 600)"
 # 리뷰어는 읽기 전용 샌드박스에서만 실행한다. -s를 앞에 고정하면 codexArgs의 -c sandbox_mode는 무시된다.
 # 샌드박스를 바꾸거나 끄는 인자는 실행하지 않고 실패로 알린다. -sworkspace-write처럼 붙여 쓴 형태도 막는다.
+# --approve-for-me는 승인 요청을 자동 리뷰로 넘기면서 workspace-write 샌드박스를 쓴다.
+# 승인 정책도 never로 고정한다. 리뷰어가 샌드박스 밖 실행을 요청하지 않으므로, PC마다 다른 Codex 승인 설정이
+# 리뷰에 끼어들지 않는다. 기본값(on-request)에서 codex exec가 남기던 승인 거절 경고도 사라진다.
+# codexArgs에서 다시 바꾸지 못하도록 approval_policy가 들어간 인자는 -c 값 · 붙여 쓴 형태 모두 막는다.
 for a in ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"}; do
     case "$a" in
-        -s|-s?*|--sandbox|--sandbox=*|--full-auto|--dangerously-bypass-approvals-and-sandbox|--yolo)
+        -s|-s?*|--sandbox|--sandbox=*|--full-auto|--dangerously-bypass-approvals-and-sandbox|--yolo|--approve-for-me)
             printf 'codexArgs에 샌드박스를 바꾸는 인자(%s)가 있어 실행하지 않았다. 리뷰는 읽기 전용 샌드박스에서만 실행한다.\n' "$a" > "$ERR"
+            echo "FAILED $OUT"
+            exit 0 ;;
+        *approval_policy*)
+            printf 'codexArgs에 승인 정책을 바꾸는 인자(%s)가 있어 실행하지 않았다. 리뷰는 승인 요청 없이(approval_policy="never") 실행한다.\n' "$a" > "$ERR"
             echo "FAILED $OUT"
             exit 0 ;;
     esac
 done
 { build_prompt; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
-  | timeout "$TIMEOUT" codex exec -s read-only ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} - > "$OUT" 2> "$ERR"
+  | timeout "$TIMEOUT" codex exec -s read-only -c 'approval_policy="never"' ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} - > "$OUT" 2> "$ERR"
 rc=$?
 # 시간 초과(124)나 오류로 끝났거나 결과가 비었으면 실패로 알린다.
 if [ "$rc" -ne 0 ] || [ ! -s "$OUT" ]; then
