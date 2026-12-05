@@ -156,7 +156,11 @@ find "$PROJECT" -maxdepth 4 \( -name node_modules -o -name .git -o -name dist -o
        -o -iname 'copilot-instructions.md' -o -iname '.cursorrules' -o -path '*/.claude/rules/*.md' -o -path '*/.cursor/rules/*' \) -print 2>/dev/null \
     | awk -v p="$PROJECT/" '{ print "  " (index($0, p) == 1 ? substr($0, length(p) + 1) : $0) }' | LC_ALL=C sort | cap
 
+# hook은 Claude Code 프로세스의 PATH로 실행되고, 이 스크립트도 같은 PATH로 실행된다.
+# 여기서 찾지 못한 도구는 hook에서도 찾지 못하므로, 설정하기 전에 알린다.
 echo
-echo "## 리뷰어 CLI"
-if p="$(command -v codex 2>/dev/null)"; then echo "  codex: $p"; else echo "  codex: 없음(PATH에서 찾지 못했다)"; fi
+echo "## 필요한 도구"
+for c in jq sha1sum sha256sum codex; do
+    if p="$(command -v "$c" 2>/dev/null)"; then echo "  $c: $p"; else echo "  $c: 없음(PATH에서 찾지 못했다)"; fi
+done
 exit 0

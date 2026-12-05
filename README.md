@@ -105,6 +105,7 @@ claude plugin install cross-review@claude-kit
 
 `/cross-review:setup [프로젝트 폴더]`를 입력하면 Claude가 프로젝트를 조사해 `config.json`과 `context.md` 초안을 만든다. 키마다 근거를 붙여 초안을 보여 주고, 사용자가 확인하면 파일을 쓴다. 설정이 이미 있으면 새로 만들지 않고 무엇을 바꿀지 묻는다.
 조사는 [`survey.sh`](plugins/cross-review/skills/setup/scripts/survey.sh)가 맡는다. 저장소 구성과 `Co-Authored-By: Claude` 꼬리말이 붙은 커밋 수를 확인하고, 비밀 값이 있을 수 있는 파일, 저장소에 커밋된 빌드 결과물, 규칙 문서를 찾는다. 비밀 값은 출력하지 않고 값으로 보이는 줄의 개수만 센다.
+hook이 쓰는 도구(`jq` · `sha1sum` · `sha256sum` · `codex`)가 PATH에 있는지도 확인한다. 새 PC에 설치했을 때 빠진 도구를 설정 단계에서 알 수 있다.
 서비스의 목적이나 다른 시스템과 같이 쓰는 DB 같은 업무 맥락은 코드로 알 수 없으므로 Claude가 사용자에게 묻는다.
 
 직접 만들려면 다음 순서를 따른다.
