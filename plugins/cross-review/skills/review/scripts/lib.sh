@@ -10,6 +10,28 @@ to_mixed() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -m "$p"; else printf '%s\n' "$p"; fi
 }
 
+# 인자로 받은 명령 가운데 PATH에서 찾지 못한 것을 "jq · codex"처럼 한 줄로 출력한다. 모두 있으면 출력하지 않는다.
+missing_cmds() {
+    local c out=""
+    for c in "$@"; do
+        command -v "$c" >/dev/null 2>&1 || out="${out:+$out · }$c"
+    done
+    [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# systemMessage JSON을 jq 없이 출력한다. jq가 없다고 알릴 때도 써야 하므로 직접 이스케이프한다.
+system_message_raw() {
+    local m="$1"
+    m="${m//\\/\\\\}"
+    m="${m//\"/\\\"}"
+    m="${m//$'\r'/}"
+    m="${m//$'\n'/\\n}"
+    printf '{"systemMessage":"%s"}\n' "$m"
+}
+
+# 도구를 설치한 뒤에 할 일. 이미 떠 있는 프로세스는 바뀐 PATH를 물려받지 못한다.
+RESTART_HINT="설치한 뒤 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 열고 Claude Code를 시작한다"
+
 # 세션을 시작한 디렉터리. hook 입력의 cwd보다 CLAUDE_PROJECT_DIR을 먼저 본다.
 project_dir() {
     local dir="${CLAUDE_PROJECT_DIR:-}"
