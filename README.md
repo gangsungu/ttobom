@@ -87,6 +87,10 @@ Codex는 diff와 저장소 파일만 보고 판단한다. 팀이 정한 정책, 
 - bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`. Windows에서는 Git Bash로 실행한다.
 - 로그인까지 마친 Codex CLI
 
+hook은 Claude Code 프로세스의 PATH로 실행된다. 이미 떠 있는 프로세스는 바뀐 PATH를 물려받지 못하므로, 도구를 새로 설치했으면 Claude Code를 다시 시작해야 hook이 그 도구를 찾는다.
+Windows에서 `winget install jqlang.jq`로 설치하면 사용자 PATH가 바뀌지만, 이 값은 새로 시작한 프로세스에만 적용된다. Claude Code를 띄운 터미널 앱(Windows Terminal · VS Code · IntelliJ 등)의 창을 모두 닫았다 다시 연다. 앱에 따라 새 탭이나 새 창은 예전 PATH를 그대로 물려받는다.
+설치한 뒤에는 Claude Code에서 `! jq --version`을 입력해 hook과 같은 PATH에서 찾는지 확인한다. `/cross-review:setup`의 조사 결과에도 도구마다 찾은 경로가 나온다.
+
 Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile`이 없고 `sha1sum` · `sha256sum`도 없어서 그대로는 동작하지 않는다. Linux에서는 아직 시험하지 않았다.
 
 ## 설치
