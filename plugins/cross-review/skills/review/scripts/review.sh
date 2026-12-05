@@ -126,8 +126,15 @@ PAT="$(mktemp)"
 trap 'rm -f "$DIFF" "$PAT"' EXIT
 
 # --only 목록에 있는 경로만 남긴다. 목록이 없으면 모두 통과시킨다.
-# Windows는 경로 대소문자를 가리지 않으므로 -i로 비교한다.
-only_filter() { if [ -n "$ONLY" ]; then grep -Fxif "$ONLY"; else cat; fi; }
+# Windows는 경로 대소문자를 가리지 않으므로 대소문자를 무시하고 비교한다.
+# grep -Fxif는 쓰지 않는다. Git for Windows 2.45.1의 grep 3.0은 C 로캘에서 -F와 -i를 함께 쓰면 비정상 종료해서,
+# 목록이 비고 변경분이 없는 것으로 처리됐다. map_to_repos처럼 C 로캘의 awk로 ASCII만 소문자로 바꿔 바이트 단위로 비교한다.
+only_filter() {
+    if [ -z "$ONLY" ]; then cat; return; fi
+    ONLY_LIST="$ONLY" LC_ALL=C awk '
+        BEGIN { while ((getline l < ENVIRON["ONLY_LIST"]) > 0) { sub(/\r$/, "", l); if (l != "") want[tolower(l)] = 1 } }
+        tolower($0) in want'
+}
 
 # 1) 추적 중인 파일의 변경
 if [ -z "$ONLY" ]; then
