@@ -216,6 +216,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 12 | 지적이 없을 때의 알림이 눈에 잘 띄지 않았다. 알림 첫 줄은 "Codex 교차 리뷰"뿐이고 결과는 다음 줄에 있었다 | 알림 첫 줄에 결과를 쓴다. 모두 지적 없음이면 `교차 리뷰: 지적 없음(backend code)`처럼 한 줄로 끝낸다. 실패나 미룸이 섞이면 첫 줄에 종류별 건수를 쓰고 아래에 내용을 쓴다. 리뷰가 답변 뒤 1~2분 걸리는 점은 그대로여서, 알림 자체를 놓칠 수는 있다 |
 | 14 | 설정 파일이 있어도 `jq` 같은 필요한 도구가 PATH에 없으면 hook이 아무 메시지 없이 끝났다. 새 PC에서 jq를 설치하기 전에 띄운 Claude Code는 바뀐 PATH를 물려받지 못해 리뷰가 한 번도 실행되지 않았는데, 알림이 없어 원인을 찾기 어려웠다 | 설정 파일이 있으면 SessionStart hook과 Stop hook이 먼저 도구를 확인하고, 없는 도구를 `systemMessage`로 알린다. jq가 없어도 알릴 수 있도록 JSON을 직접 만든다. codex가 없으면 code · design 리뷰를 실패로 알리되 해시를 기록하지 않아, 설치한 뒤 다음 Stop에서 그 변경분을 리뷰한다 |
 | 15 | Codex 승인 정책을 스크립트에서 고정하지 않았다. Codex 기본값(`on-request`)인 PC에서는 `codex exec`가 승인 요청을 받는 즉시 거절한다는 경고를 `.err`마다 남겼고, 승인 처리 방식이 PC마다 Codex 설정에 따라 달랐다. `codexArgs`의 `--approve-for-me`는 샌드박스를 `workspace-write`로 바꾸는데도 막지 않았다 | `codex exec -s read-only -c approval_policy="never"`로 실행한다. 실제 Codex에서 `approval: never`로 실행되고 경고가 사라지는 것을 확인했다. 승인 정책을 바꾸는 인자와 `--approve-for-me`가 `codexArgs`에 있으면 실행하지 않는다 |
+| 16 | 이 세션이 고친 파일만 고를 때 `grep -Fxif`를 썼다. Git for Windows 2.45.1에 들어 있는 grep 3.0은 C 로캘에서 `-F`와 `-i`를 함께 쓰면 비정상 종료한다. `LANG`이 비어 있는 환경에서는 대상 파일이 모두 빠져 변경분이 없는 것으로 처리됐고, 리뷰가 아무 메시지 없이 건너뛰어졌다. 저장소 루트에는 `grep.exe.stackdump`가 남았다 | C 로캘의 `awk`로 비교한다. `map_to_repos`처럼 ASCII만 소문자로 바꾸고 한글 경로는 바이트 단위로 비교한다. 같은 PC에서 `LANG` 없이 한글 · 공백 경로, 대소문자, CRLF 목록을 시험했다 |
 
 ### 로드맵
 
