@@ -12,11 +12,13 @@ PR을 올리기 전에 다른 모델(Codex)의 리뷰를 한 번 더 거치기�
 
 ```mermaid
 flowchart TD
-    S["SessionStart<br/>세션 시작 커밋 기록<br/>(base가 session일 때)"] --> W["Claude 작업<br/>Edit · Write"]
+    S["SessionStart<br/>필요한 도구 확인<br/>세션 시작 커밋 기록(base가 session일 때)"] --> W["Claude 작업<br/>Edit · Write"]
     W --> P["Stop<br/>응답 종료"]
     P --> C{"config.json이<br/>있는가"}
     C -- 없음 --> E["종료"]
-    C -- 있음 --> F["세션 기록에서<br/>고친 파일 추출"]
+    C -- 있음 --> T{"jq · sha1sum ·<br/>sha256sum이 있는가"}
+    T -- 없음 --> M["사용자에게만 알림<br/>(리뷰하지 않음)"]
+    T -- 있음 --> F["세션 기록에서<br/>고친 파일 추출"]
     F --> D["scope별 diff와<br/>해시 계산"]
     D --> H{"직전 리뷰와<br/>해시가 같은가"}
     H -- 같음 --> E
@@ -207,6 +209,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 10 | 지적이 없어도 결과를 Claude에 넘겨 턴을 이어 가게 했다. 실제 결과의 52%가 "없음"이었다 | 지적이 있는 결과만 Claude에 넘긴다. 지적 없음, 실패, 미룸은 `systemMessage`로 사용자에게만 알린다 |
 | 11 | Codex 샌드박스를 스크립트에서 고정하지 않았다. Codex 설정에 다른 `sandbox_mode`가 있으면 리뷰어가 파일을 쓸 수 있었다 | `codex exec -s read-only`로 실행한다. `-s`가 `-c sandbox_mode`보다 우선하는 것은 실제 Codex로 확인했다. 샌드박스를 바꾸거나 끄는 인자가 `codexArgs`에 있으면 실행하지 않는다 |
 | 12 | 지적이 없을 때의 알림이 눈에 잘 띄지 않았다. 알림 첫 줄은 "Codex 교차 리뷰"뿐이고 결과는 다음 줄에 있었다 | 알림 첫 줄에 결과를 쓴다. 모두 지적 없음이면 `교차 리뷰: 지적 없음(backend code)`처럼 한 줄로 끝낸다. 실패나 미룸이 섞이면 첫 줄에 종류별 건수를 쓰고 아래에 내용을 쓴다. 리뷰가 답변 뒤 1~2분 걸리는 점은 그대로여서, 알림 자체를 놓칠 수는 있다 |
+| 14 | 설정 파일이 있어도 `jq` 같은 필요한 도구가 PATH에 없으면 hook이 아무 메시지 없이 끝났다. 새 PC에서 jq를 설치하기 전에 띄운 Claude Code는 바뀐 PATH를 물려받지 못해 리뷰가 한 번도 실행되지 않았는데, 알림이 없어 원인을 찾기 어려웠다 | 설정 파일이 있으면 SessionStart hook과 Stop hook이 먼저 도구를 확인하고, 없는 도구를 `systemMessage`로 알린다. jq가 없어도 알릴 수 있도록 JSON을 직접 만든다. codex가 없으면 code · design 리뷰를 실패로 알리되 해시를 기록하지 않아, 설치한 뒤 다음 Stop에서 그 변경분을 리뷰한다 |
 
 ### 로드맵
 
