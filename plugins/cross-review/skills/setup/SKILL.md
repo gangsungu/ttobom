@@ -38,7 +38,8 @@ allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scripts/survey.sh *) Read Glob Grep
 7. 확인을 받으면 두 파일을 쓴다. 그 뒤 리뷰할 저장소 루트에서 `bash ${CLAUDE_SKILL_DIR}/../review/scripts/review.sh --print-prompt --scope code`를 실행해 `context.md`가 프롬프트에 들어갔는지 확인한다.
 8. 다음을 보고한다.
    - 만든 파일의 경로
-   - 조사 결과에 리뷰어 CLI가 없으면, CLI를 설치하고 로그인해야 리뷰가 실행된다는 점
+   - 조사 결과의 "필요한 도구"에 없는 도구가 있으면, 그 도구를 설치해야 리뷰가 실행된다는 점(codex는 로그인까지).
+     설치한 뒤에는 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 열어야 hook이 그 도구를 찾는다는 점
    - Stop hook은 실행될 때마다 설정을 읽으므로 이번 응답이 끝날 때부터 리뷰가 실행되고, 이 세션에서 이미 고친 파일도 리뷰 대상이라는 점
    - `base`가 `session`이면 세션 시작 커밋은 다음 세션부터 기록되므로, 이번 세션에서는 커밋하지 않은 변경만 리뷰한다는 점
    - 직접 리뷰하려면 `/cross-review:review`를 입력하면 된다는 점
