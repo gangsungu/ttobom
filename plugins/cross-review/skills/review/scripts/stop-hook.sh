@@ -11,11 +11,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY_RUN="${CROSS_REVIEW_DRY_RUN:-0}"
 
 INPUT="$(cat)"
-# 결과를 분류하느라 이어진 턴이면 다시 점검하지 않는다(무한 반복 방지).
-[ "$(jq -r '.stop_hook_active // false' <<< "$INPUT" | tr -d '\r')" = "true" ] && exit 0
-
+# 설정 파일부터 찾는다. 설정이 없는 프로젝트에서도 응답마다 실행되므로, 그때는 jq를 부르지 않고 끝낸다.
+# jq는 Windows에서 한 번 실행에 수백 ms가 걸렸다. hook에는 CLAUDE_PROJECT_DIR이 있어 project_dir도 jq를 쓰지 않는다.
 PROJECT="$(project_dir "$INPUT")"
 CONFIG="$(find_config "$PROJECT")" || exit 0
+# 결과를 분류하느라 이어진 턴이면 다시 점검하지 않는다(무한 반복 방지).
+[ "$(jq -r '.stop_hook_active // false' <<< "$INPUT" | tr -d '\r')" = "true" ] && exit 0
 # 설정은 있는데 jq가 없으면 세션 기록을 읽지 못해 고친 파일이 없는 것처럼 아무 메시지 없이 끝났다. 끝내기 전에 알린다.
 # codex는 리뷰를 실행하기 직전에 확인한다. docs scope는 codex를 쓰지 않는다.
 MISSING="$(missing_cmds jq sha1sum sha256sum)"
