@@ -83,6 +83,7 @@ Codex는 diff와 저장소 파일만 보고 판단한다. 팀이 정한 정책, 
 
 회사 코드에 쓰기 전에 외부 AI 서비스로 코드를 보내도 되는지 사내 정책부터 확인한다.
 보내면 안 되는 코드가 있는 저장소에는 설정 파일을 두지 않는다. 설정 파일이 없으면 hook은 아무것도 하지 않는다.
+hook은 세션을 시작한 폴더부터 상위 폴더로 올라가며 설정 파일을 찾는다. 상위 폴더에 둔 설정은 그 아래의 모든 프로젝트에 적용되므로, 홈 폴더처럼 여러 프로젝트를 담은 폴더에는 설정을 두지 않는다.
 
 ## 요구 사항
 
@@ -98,17 +99,41 @@ Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile
 
 ## 설치
 
+설치와 설정은 따로 한다. 설치는 PC마다 한 번 하고, 설정(`/cross-review:setup`)은 리뷰할 프로젝트마다 한다.
+
 ```bash
 # <경로>: 이 저장소를 받은 로컬 경로, 또는 GitHub의 owner/repo
 claude plugin marketplace add <경로>
 claude plugin install cross-review@claude-kit
 ```
 
-모든 프로젝트에 설치해도 설정 파일이 없는 프로젝트에서는 hook이 실행되지 않는다.
-특정 프로젝트에만 설치하려면 그 프로젝트 폴더에서 두 명령에 `--scope local`을 붙인다.
-플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사된다. 로컬 폴더를 marketplace로 등록했더라도, 저장소를 고친 내용은 다시 설치하거나 갱신해야 반영된다.
+두 명령은 user 스코프(기본값)로 실행한다. hook은 모든 프로젝트에서 실행되지만, 설정 파일을 찾지 못하면 jq도 부르지 않고 바로 끝난다. Windows 11과 Git Bash에서 hook 한 번에 약 0.15초, worktree에서는 약 0.19초 걸렸다.
+설치한 뒤 Claude Code를 다시 시작하고, 프로젝트 폴더에서 플러그인이 켜졌는지 확인한다. 켜져 있으면 플러그인 정보가, 아니면 `not found`가 나온다.
+
+```bash
+claude plugin details cross-review@claude-kit
+```
+
+`--scope local`은 권장하지 않는다. local 스코프는 그 폴더의 `.claude/settings.local.json`에서만 플러그인을 켠다.
+
+- 이 파일은 git이 추적하지 않아 git worktree에는 없다. worktree에서 연 세션에서는 플러그인이 로드되지 않으므로, 본 작업 트리의 설정을 찾는 기능도 쓸 수 없다.
+- 설치 명령 두 개를 프로젝트마다, PC마다 다시 실행해야 한다. `marketplace add`를 빠뜨려도 다른 프로젝트에서 받아 둔 marketplace 사본이 있으면 `install`이 성공해서, 빠뜨린 것을 새 PC에서야 알게 된다.
+- `claude plugin list`는 프로젝트마다 설치한 기록을 경로 없이 같은 이름으로 나열한다. 어느 프로젝트의 기록인지는 `claude plugin list --json`의 `projectPath`로 확인한다.
+
+플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사된다. 로컬 폴더를 marketplace로 등록했더라도, 저장소를 고친 내용은 갱신해야 반영된다. 갱신한 뒤에는 Claude Code를 다시 시작한다.
+
+```bash
+claude plugin marketplace update claude-kit
+claude plugin update cross-review@claude-kit
+```
 
 설치한 뒤 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+
+### 새 PC에서 시작하기
+
+1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
+2. 위의 두 명령으로 플러그인을 설치하고, Claude Code를 시작해 `claude plugin details cross-review@claude-kit`로 확인한다.
+3. 리뷰할 프로젝트마다 `/cross-review:setup`을 실행한다. 설정 파일을 `.gitignore`에 넣은 프로젝트는 설정이 다른 PC로 옮겨지지 않으므로 PC마다 다시 만든다. 설정을 커밋한 프로젝트는 저장소를 받으면 설정도 함께 온다.
 
 ## 설정
 
@@ -220,6 +245,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 15 | Codex 승인 정책을 스크립트에서 고정하지 않았다. Codex 기본값(`on-request`)인 PC에서는 `codex exec`가 승인 요청을 받는 즉시 거절한다는 경고를 `.err`마다 남겼고, 승인 처리 방식이 PC마다 Codex 설정에 따라 달랐다. `codexArgs`의 `--approve-for-me`는 샌드박스를 `workspace-write`로 바꾸는데도 막지 않았다 | `codex exec -s read-only -c approval_policy="never"`로 실행한다. 실제 Codex에서 `approval: never`로 실행되고 경고가 사라지는 것을 확인했다. 승인 정책을 바꾸는 인자와 `--approve-for-me`가 `codexArgs`에 있으면 실행하지 않는다 |
 | 16 | 이 세션이 고친 파일만 고를 때 `grep -Fxif`를 썼다. Git for Windows 2.45.1에 들어 있는 grep 3.0은 C 로캘에서 `-F`와 `-i`를 함께 쓰면 비정상 종료한다. `LANG`이 비어 있는 환경에서는 대상 파일이 모두 빠져 변경분이 없는 것으로 처리됐고, 리뷰가 아무 메시지 없이 건너뛰어졌다. 저장소 루트에는 `grep.exe.stackdump`가 남았다 | C 로캘의 `awk`로 비교한다. `map_to_repos`처럼 ASCII만 소문자로 바꾸고 한글 경로는 바이트 단위로 비교한다. 같은 PC에서 `LANG` 없이 한글 · 공백 경로, 대소문자, CRLF 목록을 시험했다 |
 | 17 | 설정 파일이 없는 프로젝트에서도 hook이 끝나는 데 시간이 걸렸다. Stop hook은 설정을 찾기 전에 jq를 실행했고(Windows에서 한 번에 수백 ms), 설정을 찾을 때 상위 폴더마다 `dirname` 프로세스를 띄웠고, worktree가 아니어도 git을 실행했다. Windows 11과 Git Bash에서 Stop hook은 약 0.4초, SessionStart hook은 약 0.3~0.4초 걸렸다. user 스코프로 설치하면 모든 프로젝트에서 응답마다 이 시간이 더해진다 | 설정 파일을 jq보다 먼저 찾는다. 상위 폴더는 문자열로 구하고, 본 작업 트리는 올라오는 길에 `.git` 파일(worktree 표시)을 지났을 때만 git에 묻는다. 설정이 없으면 두 hook 모두 약 0.15초(worktree는 약 0.19초)에 끝난다. 일반 저장소, 하위 폴더, worktree, 한글 · 공백 경로, 상위 폴더 설정을 포함한 15개 경로에서 설정 탐색 결과가 수정 전과 같았다 |
+| 18 | README가 특정 프로젝트에만 설치하는 방법으로 `--scope local`을 안내했다. local 스코프는 그 폴더의 `.claude/settings.local.json`에서만 플러그인을 켜는데, git이 추적하지 않는 이 파일은 worktree에 없다. worktree에서 연 세션(옆 폴더와 `.claude/worktrees/` 아래 모두)에서는 플러그인이 로드되지 않아, 본 작업 트리의 설정을 찾는 기능이 쓰일 수 없었다. 프로젝트마다 `marketplace add`를 빠뜨려도 다른 프로젝트에서 받아 둔 사본으로 설치가 성공해, 새 PC에서야 실패가 드러났다 | user 스코프로 PC마다 한 번 설치하도록 안내한다. 어느 프로젝트를 리뷰할지는 설정 파일로 정한다. 설치 확인(`claude plugin details`), 갱신 명령, 새 PC에서 시작하는 순서를 README에 적었다 |
 
 ### 로드맵
 
