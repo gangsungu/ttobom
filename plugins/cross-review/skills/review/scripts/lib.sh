@@ -42,17 +42,25 @@ project_dir() {
 
 # 시작 디렉터리부터 상위로 올라가며 설정 파일을 찾아 경로를 출력한다.
 # .claude를 .gitignore에 넣은 저장소는 worktree에 .claude가 없으므로, 못 찾으면 본 작업 트리에서도 찾는다.
+# hook은 설정이 없는 프로젝트에서도 매번 실행되므로 이 함수가 그 비용을 정한다.
+# 상위 폴더는 dirname 대신 문자열로 구한다. Git Bash에서는 dirname을 부를 때마다 프로세스를 새로 띄워 폴더 하나에 수십 ms가 걸렸다.
+# 본 작업 트리는 올라오는 길에 .git 파일(worktree 표시)을 지났을 때만 git에 묻는다.
+# .git이 폴더인 일반 저장소는 본 작업 트리가 이미 지나온 폴더이므로 git을 실행하지 않는다.
 find_config() {
-    local start d common
+    local start d up common wt=0
     start="$(cd "$1" 2>/dev/null && pwd)" || return 1
     d="$start"
     while :; do
-        if [ -f "$d/$CONFIG_REL" ]; then to_mixed "$d/$CONFIG_REL"; return 0; fi
-        [ "$d" = "$(dirname "$d")" ] && break
-        d="$(dirname "$d")"
+        if [ -f "${d%/}/$CONFIG_REL" ]; then to_mixed "${d%/}/$CONFIG_REL"; return 0; fi
+        [ -f "${d%/}/.git" ] && wt=1
+        up="${d%/*}"
+        [ "$up" != "$d" ] || break
+        d="$up"
     done
+    [ "$wt" = 1 ] || return 1
     common="$(git -C "$start" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-    d="$(dirname "$common")"
+    common="${common%/}"
+    d="${common%/*}"
     if [ -f "$d/$CONFIG_REL" ]; then to_mixed "$d/$CONFIG_REL"; return 0; fi
     return 1
 }
