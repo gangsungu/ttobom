@@ -3,7 +3,8 @@
 # 프로젝트에 .claude/cross-review/config.json이 있을 때만 실행한다.
 # 직전 점검 이후 변경분이 달라진 scope만 다시 점검한다. 지적이 있는 결과만 Claude에게 넘기고,
 # 지적 없음 · 실패 · 시간 부족은 사용자에게만 알린다(systemMessage). 알림 첫 줄에 결과를 쓴다.
-# CROSS_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 대상 파일과 변경분 해시만 출력한다(동작 확인용).
+# 이 세션에서 [반박] · [보류]로 판정한 지적은 다음 리뷰 프롬프트에 붙인다.
+# CROSS_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 지난 판정 행 수, 대상 파일, 변경분 해시만 출력한다(동작 확인용).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,6 +53,14 @@ CODEX_TIMEOUT="$(cfg_value '.codexTimeout' 600)"
 # 그보다 먼저 끝나도록 Codex 실행마다 남은 시간에 맞춰 시간 제한을 줄이고, 남은 시간이 너무 적으면 다음 Stop으로 미룬다.
 BUDGET="${CROSS_REVIEW_BUDGET:-1680}"
 MIN_RUN="${CROSS_REVIEW_MIN_RUN:-120}"
+# 이 세션에서 [반박] · [보류]로 판정한 지적을 리뷰 프롬프트에 붙여, 같은 지적이 다시 나오지 않게 한다.
+# 세션 기록을 읽는 비용이 있으므로 Codex로 리뷰할 scope를 처음 실행할 때 한 번만 뽑는다.
+VERDICTS="$STATE_DIR/verdicts.md"
+VERDICTS_READY=0
+if [ "$DRY_RUN" = 1 ]; then
+    prior_verdicts "$TRANSCRIPT" > "$VERDICTS"
+    printf '지난 판정 %s행\n' "$(wc -l < "$VERDICTS" | tr -d ' ')"
+fi
 
 # base가 session이면 세션 시작 커밋과 비교해서, 세션 중에 커밋한 변경도 리뷰한다.
 # 그 커밋이 지금 HEAD의 조상이 아니면(브랜치를 바꿨으면) 커밋 전 변경만 본다.
@@ -119,6 +128,11 @@ while IFS= read -r root; do
                 continue
             fi
             args=(--timeout "$((left < CODEX_TIMEOUT ? left : CODEX_TIMEOUT))")
+            if [ "$VERDICTS_READY" = 0 ]; then
+                prior_verdicts "$TRANSCRIPT" > "$VERDICTS"
+                VERDICTS_READY=1
+            fi
+            args+=(--verdicts "$VERDICTS")
         fi
         # 같은 변경분을 매 턴 다시 리뷰하지 않도록 실행 전에 기록한다.
         printf '%s' "$fp" > "$state"

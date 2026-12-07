@@ -125,6 +125,35 @@ edited_paths() {
         | tr -d '\r' | tr '\\' '/'
 }
 
+# 이 세션에서 Claude가 판정 표에 [반박] · [보류]로 적은 행을 세션 기록에서 추출한다.
+# 다음 리뷰 프롬프트에 붙여, 이미 판정한 지적이 같은 세션에서 다시 나오지 않게 한다.
+# 같은 행은 마지막 것만 남긴다. 최근 행부터 PRIOR_MAX_ROWS행, PRIOR_MAX_BYTES바이트까지 담고,
+# PRIOR_MAX_ROW_BYTES보다 긴 행은 뺀다. 출력은 오래된 행부터다.
+# 판정은 Claude의 응답에만 있으므로 서브에이전트 기록은 읽지 않는다.
+prior_verdicts() {
+    local transcript="$1"
+    [ -f "$transcript" ] || return 0
+    grep -h -e '\[반박\]' -e '\[보류\]' "$transcript" 2>/dev/null \
+        | jq -rR 'fromjson? | select(.type == "assistant") | .message.content[]?
+                  | select(.type == "text") | .text' \
+        | tr -d '\r' \
+        | LC_ALL=C awk -v max_rows="${PRIOR_MAX_ROWS:-30}" -v max_bytes="${PRIOR_MAX_BYTES:-16000}" \
+                       -v max_row="${PRIOR_MAX_ROW_BYTES:-1500}" '
+            /^[ \t]*\|/ && (index($0, "[반박]") || index($0, "[보류]")) {
+                sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "")
+                if ($0 in pos) gone[pos[$0]] = 1
+                row[++n] = $0; pos[$0] = n
+            }
+            END {
+                for (i = n; i >= 1 && kept < max_rows; i--) {
+                    if (gone[i] || length(row[i]) > max_row) continue
+                    if (bytes + length(row[i]) + 1 > max_bytes) break
+                    bytes += length(row[i]) + 1; out[++kept] = row[i]
+                }
+                for (i = kept; i >= 1; i--) print out[i]
+            }'
+}
+
 # 표준 입력의 경로를 저장소별로 나눠 "저장소 루트<TAB>저장소 기준 경로"로 출력한다.
 # Windows 경로는 대소문자를 구분하지 않으므로 소문자로 비교한다.
 # MSYS의 sed는 UTF-8 로캘에서 한글 경로를 매칭하지 못한 적이 있어, 바이트 단위로 비교하도록 C 로캘에서 실행한다.

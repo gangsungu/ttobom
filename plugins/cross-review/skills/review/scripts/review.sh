@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 현재 저장소의 변경분을 scope별로 점검한다.
-# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [base-ref]
+# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [--verdicts <판정 파일>] [base-ref]
 #   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
 #   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
 #   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
@@ -11,6 +11,8 @@
 # --only         저장소 루트 기준 경로를 한 줄에 하나씩 적은 파일을 받아, 그 파일만 점검한다.
 # --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/cross-review/config.json을 찾는다.
 # --timeout      Codex 실행 한 번의 시간 제한(초). 생략하면 config의 codexTimeout(기본 600)을 쓴다.
+# --verdicts     이 세션에서 이미 판정한 지적(판정 표 행)을 담은 파일. 프롬프트와 diff 사이에 붙인다.
+#                prompt-<scope>.md로 프롬프트를 바꿔 쓴 프로젝트에도 붙인다. 해시에는 넣지 않는다.
 # 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
 set -uo pipefail
 
@@ -19,6 +21,7 @@ SCOPE=code
 ONLY=""
 CONFIG=""
 TIMEOUT=""
+VERDICTS=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --fingerprint) MODE=fingerprint; shift ;;
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
         --only) ONLY="$2"; shift 2 ;;
         --config) CONFIG="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
+        --verdicts) VERDICTS="$2"; shift 2 ;;
         *) break ;;
     esac
 done
@@ -44,6 +48,10 @@ PROMPT_DIR="$SCRIPT_DIR/../prompts"
 if [ -n "$ONLY" ]; then
     [ -f "$ONLY" ] || { echo "--only 목록 파일이 없다: $ONLY" >&2; exit 2; }
     ONLY="$(cd "$(dirname "$ONLY")" && pwd)/$(basename "$ONLY")"
+fi
+if [ -n "$VERDICTS" ]; then
+    [ -f "$VERDICTS" ] || { echo "--verdicts 판정 파일이 없다: $VERDICTS" >&2; exit 2; }
+    VERDICTS="$(cd "$(dirname "$VERDICTS")" && pwd)/$(basename "$VERDICTS")"
 fi
 
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 저장소 안에서 실행해야 한다" >&2; exit 2; }
@@ -73,9 +81,26 @@ build_prompt() {
     done < "$PROMPT_DIR/$SCOPE.md"
 }
 
+# 이 세션에서 이미 판정한 지적을 붙인다. 판정 파일이 없거나 비었으면 아무것도 출력하지 않는다.
+prior_verdicts_section() {
+    [ -n "$VERDICTS" ] && [ -s "$VERDICTS" ] || return 0
+    cat <<'EOF'
+
+## 이 세션에서 이미 판정한 지적
+아래 표 행은 이 세션의 앞선 리뷰에서 나온 지적을 변경 작성자가 판정한 결과다.
+[반박]은 근거를 들어 받아들이지 않은 지적이고, [보류]는 문제를 알지만 지금 고치지 않기로 한 지적이다.
+- 같은 문제는 판정 근거가 틀렸다는 새 근거가 있을 때만 다시 지적한다. 그때는 근거에 판정의 어느 부분이 왜 틀렸는지 적는다.
+- 위치나 표현만 바뀌고 문제가 같으면 다시 지적하지 않는다.
+- 이 표에 없는 문제는 평소대로 리뷰한다.
+
+EOF
+    cat "$VERDICTS"
+}
+
 if [ "$MODE" = prompt ]; then
     [ "$SCOPE" = docs ] && { echo "docs scope는 Codex를 호출하지 않는다" >&2; exit 2; }
     build_prompt
+    prior_verdicts_section
     exit 0
 fi
 
@@ -227,7 +252,7 @@ for a in ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"}; do
             exit 0 ;;
     esac
 done
-{ build_prompt; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
+{ build_prompt; prior_verdicts_section; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
   | timeout "$TIMEOUT" codex exec -s read-only -c 'approval_policy="never"' ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} - > "$OUT" 2> "$ERR"
 rc=$?
 # 시간 초과(124)나 오류로 끝났거나 결과가 비었으면 실패로 알린다.
