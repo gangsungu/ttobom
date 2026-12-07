@@ -127,12 +127,14 @@ claude plugin marketplace update claude-kit
 claude plugin update cross-review@claude-kit
 ```
 
+다시 시작한 뒤 Claude Code에서 `/cross-review:version`을 입력해 새 버전이 나오는지 확인한다. 이 커맨드는 지금 세션이 불러온 플러그인 사본의 버전과 설치 경로를 출력한다. jq가 없어도 동작한다.
+
 설치한 뒤 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 
 ### 새 PC에서 시작하기
 
 1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
-2. 위의 두 명령으로 플러그인을 설치하고, Claude Code를 시작해 `claude plugin details cross-review@claude-kit`로 확인한다.
+2. 위의 두 명령으로 플러그인을 설치하고, Claude Code를 시작해 `claude plugin details cross-review@claude-kit`로 확인한다. Claude Code 안에서는 `/cross-review:version`으로 버전을 확인한다.
 3. 리뷰할 프로젝트마다 `/cross-review:setup`을 실행한다. 설정 파일을 `.gitignore`에 넣은 프로젝트는 설정이 다른 PC로 옮겨지지 않으므로 PC마다 다시 만든다. 설정을 커밋한 프로젝트는 저장소를 받으면 설정도 함께 온다.
 
 ## 설정
