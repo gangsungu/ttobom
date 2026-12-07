@@ -102,10 +102,12 @@ Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile
 설치와 설정은 따로 한다. 설치는 PC마다 한 번 하고, 설정(`/cross-review:setup`)은 리뷰할 프로젝트마다 한다.
 
 ```bash
-# <경로>: 이 저장소를 받은 로컬 경로, 또는 GitHub의 owner/repo
-claude plugin marketplace add <경로>
+claude plugin marketplace add gangsungu/claude-kit
 claude plugin install cross-review@claude-kit
 ```
+
+marketplace는 GitHub 저장소로 등록한다. 비공개 저장소이므로 PC에 이 저장소를 받을 수 있는 git 인증이 있어야 한다.
+이 저장소를 받은 로컬 폴더는 marketplace로 등록하지 않는다. 로컬 폴더를 등록하면 세션이 스킬을 캐시가 아니라 그 폴더에서 바로 불러온다. 그 폴더에서 작업 브랜치로 바꾸면, 다른 프로젝트의 세션도 갱신 없이 작업 중인 코드를 쓴다(30).
 
 두 명령은 user 스코프(기본값)로 실행한다. hook은 모든 프로젝트에서 실행되지만, 설정 파일을 찾지 못하면 jq도 부르지 않고 바로 끝난다. Windows 11과 Git Bash에서 hook 한 번에 약 0.15초, worktree에서는 약 0.19초 걸렸다.
 설치한 뒤 Claude Code를 다시 시작하고, 프로젝트 폴더에서 플러그인이 켜졌는지 확인한다. 켜져 있으면 플러그인 정보가, 아니면 `not found`가 나온다.
@@ -120,20 +122,34 @@ claude plugin details cross-review@claude-kit
 - 설치 명령 두 개를 프로젝트마다, PC마다 다시 실행해야 한다. `marketplace add`를 빠뜨려도 다른 프로젝트에서 받아 둔 marketplace 사본이 있으면 `install`이 성공해서, 빠뜨린 것을 새 PC에서야 알게 된다.
 - `claude plugin list`는 프로젝트마다 설치한 기록을 경로 없이 같은 이름으로 나열한다. 어느 프로젝트의 기록인지는 `claude plugin list --json`의 `projectPath`로 확인한다.
 
-플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사된다. 로컬 폴더를 marketplace로 등록했더라도, 저장소를 고친 내용은 갱신해야 반영된다. 갱신한 뒤에는 Claude Code를 다시 시작한다.
+플러그인은 설치할 때 Claude Code의 플러그인 캐시로 복사되고, 세션은 그 사본을 불러온다. 갱신하면 GitHub의 main을 다시 받으므로, PR을 머지한 뒤에 갱신한다. 갱신한 뒤에는 Claude Code를 다시 시작한다.
 
 ```bash
 claude plugin marketplace update claude-kit
 claude plugin update cross-review@claude-kit
 ```
 
-다시 시작한 뒤 Claude Code에서 `/cross-review:version`을 입력해 새 버전이 나오는지 확인한다. 이 커맨드는 지금 세션이 불러온 플러그인 사본의 버전과 설치 경로를 출력한다. jq가 없어도 동작한다.
+다시 시작한 뒤 Claude Code에서 `/cross-review:version`을 입력해 새 버전이 나오는지 확인한다. 이 커맨드는 지금 세션이 불러온 플러그인 사본의 버전과 설치 경로를 출력한다. jq가 없어도 동작한다. 설치 경로가 플러그인 캐시(`~/.claude/plugins/cache/claude-kit/cross-review/<버전>`)가 아니면 marketplace를 로컬 폴더로 등록한 것이다.
+
+머지하기 전에 바꾼 내용을 시험할 때는 시험용 세션 하나만 이 저장소의 작업 폴더로 띄운다. 그 세션에서는 설치한 사본 대신 작업 폴더의 플러그인을 불러오고, 다른 세션은 설치한 사본을 계속 쓴다.
+
+```bash
+claude --plugin-dir <이 저장소를 받은 경로>/plugins/cross-review
+```
+
+로컬 폴더를 marketplace로 등록했던 PC는 marketplace를 지우고 GitHub로 다시 등록한 뒤 플러그인을 다시 설치한다. marketplace를 지우면 거기서 설치한 기록과 플러그인 데이터 폴더(`~/.claude/plugins/data/cross-review-claude-kit`, 세션 상태)도 함께 지워진다. 프로젝트의 `.claude/settings.local.json`에 로컬 폴더를 가리키는 `extraKnownMarketplaces.claude-kit`이 남아 있으면 그 항목도 지운다. marketplace를 지운 뒤에는 `claude plugin marketplace remove --scope local`이 이 선언을 찾지 못하므로 파일에서 직접 지운다.
+
+```bash
+claude plugin marketplace remove claude-kit
+claude plugin marketplace add gangsungu/claude-kit
+claude plugin install cross-review@claude-kit
+```
 
 설치한 뒤 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 
 ### 새 PC에서 시작하기
 
-1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
+1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 이 저장소는 비공개이므로 GitHub에 접근할 git 인증도 설정한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
 2. 위의 두 명령으로 플러그인을 설치하고, Claude Code를 시작해 `claude plugin details cross-review@claude-kit`로 확인한다. Claude Code 안에서는 `/cross-review:version`으로 버전을 확인한다.
 3. 리뷰할 프로젝트마다 `/cross-review:setup`을 실행한다. 설정 파일을 `.gitignore`에 넣은 프로젝트는 설정이 다른 PC로 옮겨지지 않으므로 PC마다 다시 만든다. 설정을 커밋한 프로젝트는 저장소를 받으면 설정도 함께 온다.
 
@@ -295,6 +311,7 @@ echo '{"session_id":"x","transcript_path":"<세션 기록 jsonl>","cwd":"<프로
 | 16 | 이 세션이 고친 파일만 고를 때 `grep -Fxif`를 썼다. Git for Windows 2.45.1에 들어 있는 grep 3.0은 C 로캘에서 `-F`와 `-i`를 함께 쓰면 비정상 종료한다. `LANG`이 비어 있는 환경에서는 대상 파일이 모두 빠져 변경분이 없는 것으로 처리됐고, 리뷰가 아무 메시지 없이 건너뛰어졌다. 저장소 루트에는 `grep.exe.stackdump`가 남았다 | C 로캘의 `awk`로 비교한다. `map_to_repos`처럼 ASCII만 소문자로 바꾸고 한글 경로는 바이트 단위로 비교한다. 같은 PC에서 `LANG` 없이 한글 · 공백 경로, 대소문자, CRLF 목록을 시험했다 |
 | 17 | 설정 파일이 없는 프로젝트에서도 hook이 끝나는 데 시간이 걸렸다. Stop hook은 설정을 찾기 전에 jq를 실행했고(Windows에서 한 번에 수백 ms), 설정을 찾을 때 상위 폴더마다 `dirname` 프로세스를 띄웠고, worktree가 아니어도 git을 실행했다. Windows 11과 Git Bash에서 Stop hook은 약 0.4초, SessionStart hook은 약 0.3~0.4초 걸렸다. user 스코프로 설치하면 모든 프로젝트에서 응답마다 이 시간이 더해진다 | 설정 파일을 jq보다 먼저 찾는다. 상위 폴더는 문자열로 구하고, 본 작업 트리는 올라오는 길에 `.git` 파일(worktree 표시)을 지났을 때만 git에 묻는다. 설정이 없으면 두 hook 모두 약 0.15초(worktree는 약 0.19초)에 끝난다. 일반 저장소, 하위 폴더, worktree, 한글 · 공백 경로, 상위 폴더 설정을 포함한 15개 경로에서 설정 탐색 결과가 수정 전과 같았다 |
 | 18 | README가 특정 프로젝트에만 설치하는 방법으로 `--scope local`을 안내했다. local 스코프는 그 폴더의 `.claude/settings.local.json`에서만 플러그인을 켜는데, git이 추적하지 않는 이 파일은 worktree에 없다. worktree에서 연 세션(옆 폴더와 `.claude/worktrees/` 아래 모두)에서는 플러그인이 로드되지 않아, 본 작업 트리의 설정을 찾는 기능이 쓰일 수 없었다. 프로젝트마다 `marketplace add`를 빠뜨려도 다른 프로젝트에서 받아 둔 사본으로 설치가 성공해, 새 PC에서야 실패가 드러났다 | user 스코프로 PC마다 한 번 설치하도록 안내한다. 어느 프로젝트를 리뷰할지는 설정 파일로 정한다. 설치 확인(`claude plugin details`), 갱신 명령, 새 PC에서 시작하는 순서를 README에 적었다 |
+| 30 | README가 marketplace 출처로 GitHub와 함께 이 저장소를 받은 로컬 폴더를 안내했고, 로컬 폴더를 등록해도 캐시로 복사되므로 갱신해야 반영된다고 설명했다. 실제로는 로컬 폴더를 등록하면 세션이 스킬을 그 폴더에서 바로 불러왔다(Claude Code 2.1.337, `/cross-review:version`의 설치 경로로 확인). 그 폴더에서 작업 브랜치로 바꾸면 다른 프로젝트의 세션도 작업 중인 코드를 써서, 버전과 갱신으로 배포 시점을 정할 수 없었다 | 설치를 GitHub 출처로만 안내한다. 머지하기 전 시험은 `--plugin-dir`로 띄운 세션 하나에서 한다. `/cross-review:version`의 설치 경로로 캐시에서 불러왔는지 확인하는 방법과, 로컬 폴더로 등록했던 PC를 GitHub로 옮기는 순서를 적었다 |
 | 27 | 프로젝트 규칙이 리뷰어에게 전달되지 않았다. Codex는 기본 설정에서 AGENTS.md만 읽고 CLAUDE.md는 읽지 않는다. setup은 화면 기준(프로토타입)이나 PR 단위처럼 지적이 맞는지를 가르는 규칙까지 `context.md`에서 뺐다. `prompt-<scope>.md`를 쓰는 프로젝트에는 `context.md`도 들어가지 않았다. 반박 113건 중 33건이 이런 규칙 때문이었다 | setup이 `context.md`에 작업 방식(화면 기준, PR 단위와 계획서 위치, 저장소 사이의 머지 순서, 중복을 적어 두는 곳)을 넣는다. 규칙 문서에 없으면 사용자에게 묻는다. 기존 설정에 `prompt-<scope>.md`가 있으면 기본 프롬프트와 비교해, 프로젝트 정보만 덧붙인 것이면 `context.md`로 옮기자고 제안한다. 이미 설정을 만든 프로젝트는 `/cross-review:setup`을 다시 실행해야 반영된다 |
 | 28 | 작업 진행 상태를 판단할 기준이 없었다. 먼저 머지될 다른 PR이 추가할 API, 같은 PR의 다음 작업이 채울 화면, 아직 푸시하지 않은 마이그레이션을 고친 것을 버그로 지적했다. 다른 저장소의 작업 트리가 다른 세션의 브랜치에 있으면 그 브랜치를 기준으로 판단했다. 반박 113건 중 24건이었다 | code 기본 프롬프트에 판단 기준을 넣었다. 다른 저장소나 브랜치에 아직 없는 API는 [낮음] "선행 의존성 확인"으로만 적는다. 커밋 사이의 중간 상태는 계획서에 다음 작업으로 잡혀 있으면 지적하지 않는다. 마이그레이션처럼 이 브랜치에서 처음 만든 파일은 머지 대상 브랜치에 있는지 git 이력으로 확인한 뒤 판단한다. 이유와 함께 적힌 결정과 반대되는 제안은 그 이유가 틀렸다는 근거가 있을 때만 한다. `prompt-code.md`로 프롬프트를 바꿔 쓴 프로젝트에는 들어가지 않는다 |
 
