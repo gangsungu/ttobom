@@ -13,7 +13,9 @@
 # --timeout      Codex 실행 한 번의 시간 제한(초). 생략하면 config의 codexTimeout(기본 600)을 쓴다.
 # --verdicts     이 세션에서 이미 판정한 지적(판정 표 행)을 담은 파일. 프롬프트와 diff 사이에 붙인다.
 #                prompt-<scope>.md로 프롬프트를 바꿔 쓴 프로젝트에도 붙인다. 해시에는 넣지 않는다.
+# base-ref      생략하면 HEAD다. 첫 커밋 전 저장소에서는 빈 트리와 비교해 스테이징한 파일도 리뷰한다.
 # 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
+# 설정 파일, 기준 커밋, git 명령에 문제가 있으면 위 출력 없이 stderr 첫 줄에 이유를 적고 2로 끝난다.
 set -uo pipefail
 
 MODE=review
@@ -150,7 +152,31 @@ PATHSPEC+=("${EXCLUDES[@]}")
 
 DIFF="$(mktemp)"
 PAT="$(mktemp)"
-trap 'rm -f "$DIFF" "$PAT"' EXIT
+GIT_ERR="$(mktemp)"
+trap 'rm -f "$DIFF" "$PAT" "$GIT_ERR"' EXIT
+
+# git 명령이 실패하면 변경분이 없는 것으로 넘어가지 않고 끝낸다. 실패를 무시하면 EMPTY_DIFF를 내거나
+# 일부 변경만으로 해시를 내고, Stop hook은 그 해시를 기록해 다음 Stop에서 이 변경분을 다시 보지 않는다.
+# Stop hook은 오류의 첫 줄만 알리므로 첫 줄에 git 오류를 적는다. 줄바꿈 경고(warning: LF will be replaced …)가
+# 오류보다 먼저 나오므로 fatal · error 줄을 고른다.
+git_fail() {
+    local why
+    why="$(grep -m 1 -E '^(fatal|error):' "$GIT_ERR" | tr -d '\r')"
+    [ -n "$why" ] || why="$(tail -n 1 "$GIT_ERR" | tr -d '\r')"
+    printf '%s: %s\n' "$1" "${why:-git 오류 메시지 없음}" >&2
+    exit 2
+}
+
+# 기준 커밋을 먼저 확인한다. 없는 기준점으로 diff하면 git은 오류를 내고 출력은 비어 EMPTY_DIFF가 됐다.
+# 첫 커밋 전 저장소에는 HEAD가 가리키는 커밋이 없다. 그때는 빈 트리와 비교해, git add로 스테이징한 파일도 리뷰한다.
+if ! git rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1; then
+    if [ "$BASE" = HEAD ] && git symbolic-ref -q HEAD >/dev/null; then
+        BASE="$(git hash-object -t tree --stdin < /dev/null 2>> "$GIT_ERR")" || git_fail "빈 트리를 만들지 못했다"
+    else
+        echo "기준 커밋을 찾지 못했다: $BASE" >&2
+        exit 2
+    fi
+fi
 
 # --only 목록에 있는 경로만 남긴다. 목록이 없으면 모두 통과시킨다.
 # Windows는 경로 대소문자를 가리지 않으므로 대소문자를 무시하고 비교한다.
@@ -165,21 +191,41 @@ only_filter() {
 
 # 1) 추적 중인 파일의 변경
 if [ -z "$ONLY" ]; then
-    git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF"
+    git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
 else
     # scope 안에서 변경된 파일 중 목록에 있는 것만 diff한다.
     # git이 한글 경로를 \355…처럼 이스케이프하면 목록과 맞지 않으므로 quotePath를 끈다.
-    mapfile -t FILES < <(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" | only_filter)
-    [ ${#FILES[@]} -eq 0 ] || git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF"
+    # 프로세스 치환으로 읽으면 git의 실패를 알 수 없으므로 먼저 변수에 받는다.
+    NAMES="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
+        || git_fail "변경된 파일 목록을 만들지 못했다"
+    FILES=()
+    [ -z "$NAMES" ] || mapfile -t FILES < <(printf '%s\n' "$NAMES" | only_filter)
+    if [ ${#FILES[@]} -gt 0 ]; then
+        git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
+    fi
 fi
 
 # 2) 추적하지 않는(untracked) 새 파일. git diff에는 나오지 않는다.
 #    git add -N은 인덱스를 변경하고, 나중에 되돌리다가 사용자가 스테이징한 내용까지 지울 수 있다.
 #    인덱스를 건드리지 않도록 --no-index로 diff를 만든다.
+UNTRACKED="$(git -c core.quotePath=false ls-files --others --exclude-standard -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
+    || git_fail "새 파일 목록을 만들지 못했다"
 while IFS= read -r f; do
     [ -n "$f" ] || continue
-    git diff --no-index /dev/null "$f" >> "$DIFF"
-done < <(git -c core.quotePath=false ls-files --others --exclude-standard -- "${PATHSPEC[@]}" | only_filter)
+    # git diff --no-index는 차이가 있으면 1을 반환한다. git 2.35에서는 파일에 접근하지 못해 오류를 낼 때도 1을 반환했다.
+    # 종료 코드로는 둘을 가리지 못하므로 diff 전에 파일을 읽을 수 있는지 보고, stderr의 오류 줄도 확인한다.
+    # 목록을 만든 뒤 지워진 파일은 리뷰할 내용이 없으므로 건너뛴다.
+    if [ ! -L "$f" ]; then
+        [ -e "$f" ] || continue
+        [ -r "$f" ] || { echo "새 파일의 diff를 만들지 못했다($f): 파일을 읽을 수 없다" >&2; exit 2; }
+    fi
+    err="$(git diff --no-index /dev/null "$f" 2>&1 >> "$DIFF")"
+    rc=$?
+    if [ "$rc" -gt 1 ] || grep -qE '^(fatal|error):' <<< "$err"; then
+        printf '%s\n' "$err" >> "$GIT_ERR"
+        git_fail "새 파일의 diff를 만들지 못했다($f)"
+    fi
+done < <(printf '%s\n' "$UNTRACKED" | only_filter)
 
 [ -s "$DIFF" ] || { echo "EMPTY_DIFF"; exit 0; }
 [ "$MODE" = fingerprint ] && { sha256sum "$DIFF" | cut -d' ' -f1; exit 0; }
