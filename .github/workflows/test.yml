@@ -1,0 +1,65 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bats:
+    name: bats (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # 플러그인은 Windows(Git Bash)에서 주로 쓰므로 Linux와 함께 확인한다.
+        # macOS 러너는 비공개 저장소에서 사용량을 Linux의 10배로 센다. PR에서는 빼고 main push와 수동 실행에서만 돌린다.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      BATS_VERSION: v1.14.0
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@v7
+
+      # 테스트 임시 폴더를 러너 임시 폴더(Windows는 D:\a\_temp)에 둔다.
+      # Windows의 기본 임시 폴더 경로에는 짧은 이름(RUNNER~1)이 섞여, git이 내는 경로와 달라질 수 있다.
+      - name: 임시 폴더 지정
+        run: |
+          tmp="$RUNNER_TEMP"
+          if command -v cygpath >/dev/null 2>&1; then tmp="$(cygpath -u "$tmp")"; fi
+          echo "TMPDIR=$tmp" >> "$GITHUB_ENV"
+          # macOS에 C.UTF-8 로캘이 없을 수 있어 en_US.UTF-8을 쓴다.
+          if [ "$RUNNER_OS" = macOS ]; then echo "LANG=en_US.UTF-8" >> "$GITHUB_ENV"; fi
+
+      # macOS 기본 bash는 3.2이고 timeout이 없다. 플러그인에 필요한 bash 4 이상과 GNU coreutils를 설치한다.
+      # sed · awk · touch 같은 나머지 명령은 macOS 기본(BSD) 명령으로 테스트한다.
+      - name: macOS 도구 설치
+        if: runner.os == 'macOS'
+        run: brew install bash coreutils
+
+      - name: bats 설치
+        run: git clone --quiet --depth 1 --branch "$BATS_VERSION" https://github.com/bats-core/bats-core.git "$TMPDIR/bats-core"
+
+      - name: 도구 버전
+        run: |
+          bash --version | head -n 1
+          git --version
+          jq --version
+          command -v timeout sha1sum sha256sum
+          "$TMPDIR/bats-core/bin/bats" --version
+
+      - name: 테스트
+        run: |
+          "$TMPDIR/bats-core/bin/bats" --print-output-on-failure --timing tests/cross-review
