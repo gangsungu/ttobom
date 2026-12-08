@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# 테스트용 git. FAKE_GIT_FAIL에 적은 명령만 실패시키고 나머지는 진짜 git(REAL_GIT)에 넘긴다.
+#   diff      추적 파일의 diff와 변경 파일 목록(--no-index 제외)
+#   ls-files  새 파일 목록
+#   no-index  새 파일의 diff. git 2.35처럼 접근 오류에도 차이가 있을 때와 같은 1을 반환한다
+# 실제 git처럼 줄바꿈 경고를 오류보다 먼저 낸다.
+args=" $* "
+case "${FAKE_GIT_FAIL:-}" in
+    diff)
+        if [[ "$args" == *" diff "* && "$args" != *" --no-index "* ]]; then
+            echo "warning: LF will be replaced by CRLF in app.js." >&2
+            echo "fatal: simulated diff failure" >&2
+            exit 128
+        fi ;;
+    ls-files)
+        if [[ "$args" == *" ls-files "* ]]; then
+            echo "fatal: simulated ls-files failure" >&2
+            exit 128
+        fi ;;
+    no-index)
+        if [[ "$args" == *" --no-index "* ]]; then
+            echo "warning: LF will be replaced by CRLF in new.js." >&2
+            echo "error: Could not access 'new.js'" >&2
+            exit 1
+        fi ;;
+esac
+exec "$REAL_GIT" "$@"

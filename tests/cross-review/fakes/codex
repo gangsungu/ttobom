@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# 테스트용 codex. 실행 횟수, 인자, 표준 입력(프롬프트와 diff)을 FAKE_LOG에 남기고 FAKE_CODEX에 따라 끝난다.
+#   finding(기본) 지적 한 줄 | none "없음" | empty 빈 출력 | fail 오류로 끝남 | sleep 시간 제한을 넘김
+n="$(cat "$FAKE_LOG/codex-calls" 2>/dev/null || echo 0)"
+echo "$((n + 1))" > "$FAKE_LOG/codex-calls"
+printf '%s\n' "$@" > "$FAKE_LOG/codex-args"
+cat > "$FAKE_LOG/codex-stdin"
+case "${FAKE_CODEX:-finding}" in
+    finding) echo "| 1 | app.js:1 | 테스트 지적 |" ;;
+    none) echo "없음" ;;
+    empty) ;;
+    fail) echo "error: simulated codex failure" >&2; exit 1 ;;
+    sleep) exec sleep 10 ;;
+esac
