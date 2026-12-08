@@ -42,6 +42,7 @@ allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scripts/survey.sh *) Read Glob Grep
    - 설정 파일이 git에 커밋되는지(조사 결과의 "설정 파일의 git 추적 여부")
    - 리뷰할 때 `context.md`와 이 세션이 고친 파일의 diff가 리뷰어 서비스(Codex는 OpenAI)로 전송된다는 점
 7. 확인을 받으면 두 파일을 쓴다. 그 뒤 리뷰할 저장소 루트에서 `bash ${CLAUDE_SKILL_DIR}/../review/scripts/review.sh --print-prompt --scope code`를 실행해 `context.md`가 프롬프트에 들어갔는지 확인한다.
+   이 명령은 `config.json`도 검사한다. "설정 파일을 읽지 못했다"나 "설정 파일의 값이 잘못됐다"가 나오면 메시지에 적힌 키를 고친 뒤 다시 실행한다.
 8. 다음을 보고한다.
    - 만든 파일의 경로
    - 조사 결과의 "필요한 도구"에 없는 도구가 있으면, 그 도구를 설치해야 리뷰가 실행된다는 점(codex는 로그인까지).

@@ -12,9 +12,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INPUT="$(cat)"
 PROJECT="$(project_dir "$INPUT")"
 CONFIG="$(find_config "$PROJECT")" || exit 0
+MSGS=()
 MISSING="$(missing_cmds jq sha1sum sha256sum codex)"
-[ -z "$MISSING" ] || system_message_raw "교차 리뷰: 필요한 도구가 PATH에 없다($MISSING). $RESTART_HINT"
-[ "$(cfg_value '.base' head)" = "session" ] || exit 0
+[ -z "$MISSING" ] || MSGS+=("교차 리뷰: 필요한 도구가 PATH에 없다($MISSING). $RESTART_HINT")
+# 깨진 설정을 기본값으로 읽지 않는다. jq가 없으면 검사할 수 없지만 위에서 이미 알린다.
+CONFIG_OK=0
+if command -v jq >/dev/null 2>&1; then
+    if CONFIG_ERR="$(check_config 2>&1)"; then
+        CONFIG_OK=1
+    else
+        MSGS+=("교차 리뷰: 설정 파일 문제로 고칠 때까지 리뷰하지 않는다
+$CONFIG_ERR")
+    fi
+fi
+# stdout에는 JSON 한 줄만 낸다. 알릴 것이 둘이면 한 메시지로 합친다.
+[ ${#MSGS[@]} -eq 0 ] || system_message_raw "$(printf '%s\n' "${MSGS[@]}")"
+[ "$CONFIG_OK" = 1 ] && [ "$(cfg_value '.base' head)" = "session" ] || exit 0
 
 STATE_DIR="$(state_root)/$(jq -r '.session_id // "unknown"' <<< "$INPUT" | tr -d '\r')"
 mkdir -p "$STATE_DIR" || exit 0

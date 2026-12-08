@@ -58,6 +58,8 @@ TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 저장소 안�
 if [ -z "$CONFIG" ]; then
     CONFIG="$(find_config "$TOP")" || { echo "설정 파일이 없다: $CONFIG_REL" >&2; exit 2; }
 fi
+# 깨진 설정을 기본값으로 읽고 리뷰하지 않도록, 값을 읽기 전에 검사한다. --print-prompt도 검사한다.
+check_config || exit 2
 CONFIG_DIR="$(cd "$(dirname "$CONFIG")" && pwd)"
 PROJECT_ROOT="$(cd "$CONFIG_DIR/../.." && pwd)"
 
@@ -208,8 +210,14 @@ reserve_out() {
 
 if [ "$SCOPE" = docs ]; then
     # 추가된 줄에서 config의 forbidden 패턴과, 예시가 아닌 이메일 주소를 찾는다.
-    jq -r '(.forbidden // [])[] | "\(.label)\t\(.pattern)"' "$CONFIG" | tr -d '\r' > "$PAT"
+    # 읽지 못하면 금지 패턴이 비고 이메일 검사가 꺼진 채 CLEAN을 내게 되므로 검사하지 않고 끝낸다.
+    jq -r '(.forbidden // [])[] | "\(.label)\t\(.pattern)"' "$CONFIG" | tr -d '\r' > "$PAT" \
+        || { echo "설정 파일의 forbidden을 읽지 못했다: $CONFIG" >&2; exit 2; }
     EMAIL="$(jq -r 'if .emailCheck == false then 0 else 1 end' "$CONFIG" | tr -d '\r')"
+    case "$EMAIL" in
+        0|1) ;;
+        *) echo "설정 파일의 emailCheck를 읽지 못했다: $CONFIG" >&2; exit 2 ;;
+    esac
     HITS="$(awk -F'\t' -v email="$EMAIL" '
         FILENAME == ARGV[1] { if ($2 != "") { n++; lab[n] = $1; pat[n] = $2 }; next }
         /^\+\+\+ / { file = substr($0, 7); next }

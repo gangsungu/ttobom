@@ -65,6 +65,51 @@ find_config() {
     return 1
 }
 
+# 설정 파일에 둘 수 있는 키와 값의 형식. 값이 null이거나 키가 없으면 기본값을 쓰므로 검사하지 않는다. 모르는 키도 검사하지 않는다.
+# 파일을 배열로 읽어(-s) 빈 파일과 JSON 값이 여럿인 파일도 잡는다.
+CONFIG_RULES='
+def strs: type == "array" and all(.[]; type == "string");
+def shown: tojson | if length > 60 then .[:60] + "…" else . end;
+def bad($key; v; ok; $want): v | select(. != null and (ok | not)) | "- \($key): \($want)(지금 값: \(shown))";
+if length == 0 then "- 파일이 비어 있다. 기본값만 쓰려면 {}를 적는다"
+elif length > 1 then "- JSON 값이 \(length)개다. 객체 하나만 둔다"
+else .[0] | if type != "object" then "- 최상위 값이 객체가 아니다(지금 값: \(shown))" else
+    bad("repos"; .repos; strs; "문자열 배열이어야 한다"),
+    bad("stopScopes"; .stopScopes; strs and all(.[]; IN("code", "design", "docs"));
+        "\"code\" · \"design\" · \"docs\" 가운데 고른 배열이어야 한다"),
+    bad("base"; .base; IN("head", "session"); "\"head\"나 \"session\"이어야 한다"),
+    bad("output"; .output; type == "string" and length > 0; "비어 있지 않은 문자열이어야 한다"),
+    bad("exclude"; .exclude; strs; "문자열 배열이어야 한다"),
+    bad("paths"; .paths; type == "object"; "객체여야 한다"),
+    bad("paths.design"; .paths | objects | .design; strs; "문자열 배열이어야 한다"),
+    bad("paths.plan"; .paths | objects | .plan; strs; "문자열 배열이어야 한다"),
+    bad("forbidden"; .forbidden;
+        type == "array" and all(.[]; type == "object" and (.label | type) == "string"
+                                    and (.pattern | type) == "string" and (.pattern | length) > 0);
+        "label과 pattern(비어 있지 않은 문자열)을 가진 객체의 배열이어야 한다"),
+    bad("emailCheck"; .emailCheck; type == "boolean"; "true나 false여야 한다"),
+    bad("codexArgs"; .codexArgs; strs; "문자열 배열이어야 한다"),
+    bad("codexTimeout"; .codexTimeout; type == "number" and . >= 1 and . == floor; "1 이상의 정수(초)여야 한다")
+end end'
+
+# 설정 파일을 검사한다. 문제가 있으면 stderr에 적고 1을 반환한다. 설정 값을 읽기 전에 부른다.
+# 깨진 설정을 기본값으로 읽고 넘어가면 exclude가 비어 제외하려던 파일이 리뷰 대상에 들어가고,
+# docs scope는 금지 패턴과 이메일 검사가 꺼진 채 CLEAN을 낸다.
+check_config() {
+    local out rc
+    out="$(jq -rs "$CONFIG_RULES" "$CONFIG" 2>&1)"
+    rc=$?
+    out="${out//$'\r'/}"
+    if [ "$rc" -ne 0 ]; then
+        printf '설정 파일을 읽지 못했다(%s): %s\n' "$CONFIG" "${out%%$'\n'*}" >&2
+        return 1
+    fi
+    [ -z "$out" ] && return 0
+    printf '설정 파일의 값이 잘못됐다(%s)\n%s\n' "$CONFIG" "$out" >&2
+    return 1
+}
+
+# 아래 두 함수는 check_config를 통과한 설정에서 부른다. 형식이 맞으므로 jq가 실패하지 않는다.
 # 설정 값을 읽어 출력한다. 값이 없으면 둘째 인자를 기본값으로 출력한다.
 cfg_value() {
     local v
