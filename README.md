@@ -153,5 +153,5 @@ Claude Code를 다시 시작한 뒤, 리뷰할 프로젝트에서 `/cross-review
 | [설정](docs/configuration.md) | `config.json` 키, 프롬프트, 동작 확인 |
 | [샘플 출력](docs/sample-output.md) | 실제 리뷰 결과와 판정 표 |
 | [한계와 로드맵](docs/limitations.md) | 남은 한계, 로드맵, 해결한 한계 |
-| [2026-12-07 저장소 점검](docs/audits/2026-12-07-repository.md) | 아직 고치지 않은 보완 사항 19~26 |
+| [2026-12-07 저장소 점검](docs/audits/2026-12-07-repository.md) | 보완 사항 19~26과 해결 여부 |
 | [2026-12-07 반박 분석](docs/audits/2026-12-07-rebuttal-analysis.md) | 반박한 지적 113건의 원인 |

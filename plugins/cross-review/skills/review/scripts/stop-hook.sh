@@ -25,6 +25,12 @@ if [ -n "$MISSING" ]; then
     system_message_raw "교차 리뷰: 필요한 도구가 PATH에 없어 실행하지 않았다($MISSING). $RESTART_HINT"
     exit 0
 fi
+# 깨진 설정을 기본값으로 읽고 리뷰하지 않는다. 설정을 고칠 때까지 응답마다 알린다.
+if ! CONFIG_ERR="$(check_config 2>&1)"; then
+    system_message_raw "교차 리뷰: 설정 파일 문제로 리뷰하지 않았다
+$CONFIG_ERR"
+    exit 0
+fi
 SESSION="$(jq -r '.session_id // "unknown"' <<< "$INPUT" | tr -d '\r')"
 TRANSCRIPT="$(jq -r '.transcript_path // empty' <<< "$INPUT" | tr -d '\r')"
 
