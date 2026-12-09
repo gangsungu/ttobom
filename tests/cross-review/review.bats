@@ -143,3 +143,21 @@ result_path() {
     run -0 review --scope docs
     [ "$output" = CLEAN ]
 }
+
+@test "docs scope는 예시 주소와 같은 줄에 있는 실제 주소도 찾는다(보완 사항 22)" {
+    printf '%s\n' '예시 user@example.com, 실제 employee@company.org' '형식 a@b.com 또는 boss@company.org' \
+        '사내 x@b.company.org' '예시만 user@example.com, a@b.com, x@example.co.kr' > "$REPO/guide.md"
+    run -0 review --scope docs
+    [ "$(cat "$(result_path)")" = "$(printf '%s\n' 'guide.md: [email] 예시 user@example.com, 실제 employee@company.org' \
+        'guide.md: [email] 형식 a@b.com 또는 boss@company.org' 'guide.md: [email] 사내 x@b.company.org')" ]
+}
+
+@test "docs scope는 금지 항목 검사가 중간에 멈추면 CLEAN을 내지 않는다(보완 사항 21)" {
+    use_fake awk
+    export FAKE_AWK_FAIL=docs
+    set_config '{"forbidden": [{"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"}]}'
+    printf '키 AKIAABCDEFGHIJKLMNOP\n' > "$REPO/guide.md"
+    run -2 --separate-stderr review --scope docs
+    [ -z "$output" ]
+    [ "${stderr_lines[0]}" = "문서 검사를 끝내지 못했다: awk: fatal: simulated regexp failure" ]
+}

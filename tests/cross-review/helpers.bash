@@ -1,5 +1,5 @@
 # 교차 리뷰 테스트가 함께 쓰는 함수. 각 .bats 파일의 setup에서 load helpers로 불러 common_setup을 부른다.
-# 테스트는 Codex를 호출하지 않는다. codex · git · date가 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
+# 테스트는 Codex를 호출하지 않는다. codex · git · date · awk가 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
 
 bats_require_minimum_version 1.5.0
 
@@ -26,10 +26,11 @@ common_setup() {
     printf '[user]\n\tname = test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n' \
         > "$GIT_CONFIG_GLOBAL"
     export CLAUDE_PLUGIN_DATA="$BATS_TEST_TMPDIR/plugin-data"
-    unset CLAUDE_PROJECT_DIR CROSS_REVIEW_DRY_RUN CROSS_REVIEW_BUDGET CROSS_REVIEW_MIN_RUN FAKE_CODEX FAKE_GIT_FAIL
-    export REAL_GIT REAL_DATE FAKE_LOG
+    unset CLAUDE_PROJECT_DIR CROSS_REVIEW_DRY_RUN CROSS_REVIEW_BUDGET CROSS_REVIEW_MIN_RUN FAKE_CODEX FAKE_GIT_FAIL FAKE_AWK_FAIL
+    export REAL_GIT REAL_DATE REAL_AWK FAKE_LOG
     REAL_GIT="$(command -v git)"
     REAL_DATE="$(command -v date)"
+    REAL_AWK="$(command -v awk)"
     FAKE_LOG="$BATS_TEST_TMPDIR/fake-log"
     FAKE_BIN="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$FAKE_LOG" "$FAKE_BIN"
@@ -38,7 +39,7 @@ common_setup() {
     PATH="$FAKE_BIN:$PATH"
 }
 
-# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date
+# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date | awk
 use_fake() {
     cp "$BATS_TEST_DIRNAME/fakes/$1" "$FAKE_BIN/$1"
     chmod +x "$FAKE_BIN/$1"
