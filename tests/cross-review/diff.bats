@@ -103,6 +103,52 @@ is_hash() {
     [ "$output" = EMPTY_DIFF ]
 }
 
+@test "--fingerprint에 scope를 여럿 주면 scope마다 따로 실행한 결과를 한 줄씩 낸다" {
+    mkdir -p "$REPO/docs/design"
+    printf '# d\n' > "$REPO/docs/design/api.md"
+    printf 'b\n' >> "$REPO/app.js"
+    local code design
+    run -0 review --fingerprint --scope code
+    code="$output"
+    run -0 review --fingerprint --scope design
+    design="$output"
+    is_hash "$code"
+    is_hash "$design"
+    run -0 review --fingerprint --scope code,design,docs
+    [ "${#lines[@]}" -eq 3 ]
+    [ "${lines[0]}" = "code $code" ]
+    [ "${lines[1]}" = "design $design" ]
+    [ "${lines[2]}" = "docs EMPTY_DIFF" ]
+}
+
+@test "scope를 여럿 줄 때 한 scope의 변경분을 만들지 못해도 나머지 scope의 해시는 내고 2로 끝난다" {
+    use_fake git
+    printf '# r\n' > "$REPO/README.md"
+    git -C "$REPO" add README.md
+    git -C "$REPO" commit -qm readme
+    printf '# r2\n' >> "$REPO/README.md"
+    printf 'n\n' > "$REPO/new.js"
+    local docs
+    run -0 review --fingerprint --scope docs
+    docs="$output"
+    is_hash "$docs"
+
+    # 새 파일(new.js)이 있는 code scope만 실패한다.
+    export FAKE_GIT_FAIL=no-index
+    run -2 --separate-stderr review --fingerprint --scope code,docs
+    [ "${#lines[@]}" -eq 2 ]
+    [ "${lines[0]}" = "code ERROR 새 파일의 diff를 만들지 못했다(new.js): error: Could not access 'new.js'" ]
+    [ "${lines[1]}" = "docs $docs" ]
+    [ "${stderr_lines[0]}" = "새 파일의 diff를 만들지 못했다(new.js): error: Could not access 'new.js'" ]
+}
+
+@test "scope를 여럿 주는 것은 --fingerprint에서만 받고, 모르는 scope는 거부한다" {
+    run -2 --separate-stderr review --print-prompt --scope code,design
+    [ "$stderr" = "scope를 여럿 줄 수 있는 것은 --fingerprint뿐이다: code,design" ]
+    run -2 --separate-stderr review --fingerprint --scope code,desing
+    [ "$stderr" = "알 수 없는 scope: desing" ]
+}
+
 @test "없는 기준점이면 변경분이 없다고 하지 않고 2로 끝난다" {
     printf 'b\n' >> "$REPO/app.js"
     printf 'n\n' > "$REPO/new.js"
