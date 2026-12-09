@@ -16,7 +16,7 @@ hook이 쓰는 도구(`jq` · `sha1sum` · `sha256sum` · `codex`)가 PATH에 �
 
 모든 키를 생략할 수 있다. 빈 객체 `{}`만 두어도 기본값으로 동작한다.
 
-hook과 `/cross-review:review`는 실행할 때마다 설정 파일을 먼저 검사한다. JSON 문법이 틀렸거나, 파일이 비었거나, 값의 형식이 아래 표와 다르면 리뷰하지 않고 틀린 키와 지금 값을 알린다. 예를 들어 `exclude`에 배열 대신 문자열을 적거나 `base`에 `"sesion"`처럼 없는 값을 적으면 걸린다. 표에 없는 키는 검사하지 않는다.
+hook과 `/cross-review:review`는 실행할 때마다 설정 파일을 먼저 검사한다. JSON 문법이 틀렸거나, 파일이 비었거나, 값의 형식이 아래 표와 다르면 리뷰하지 않고 틀린 키와 지금 값을 알린다. 예를 들어 `exclude`에 배열 대신 문자열을 적거나 `base`에 `"sesion"`처럼 없는 값을 적으면 걸린다. `forbidden`의 `pattern`을 awk가 정규식으로 읽지 못할 때(닫지 않은 `[`나 `(` 등)도 걸린다. 표에 없는 키는 검사하지 않는다.
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
@@ -27,7 +27,7 @@ hook과 `/cross-review:review`는 실행할 때마다 설정 파일을 먼저 �
 | `exclude` | `[]` | 모든 scope의 diff에서 제외할 pathspec |
 | `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
 | `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |
-| `emailCheck` | `true` | `docs` scope에서 예시가 아닌 이메일 주소를 찾는다 |
+| `emailCheck` | `true` | `docs` scope에서 예시가 아닌 이메일 주소를 찾는다. 주소마다 따로 보고, `example.`로 시작하는 도메인과 `a@b.com`처럼 한 글자 도메인만 예시로 본다 |
 | `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예시 파일은 추론 강도를 높이는 값을 넣었다. 샌드박스를 바꾸는 인자(`-s` · `--sandbox` · `--full-auto` · `--approve-for-me` 등)나 승인 정책을 바꾸는 인자(`-c approval_policy=…`)가 있으면 리뷰를 실행하지 않고 실패로 알린다 |
 | `codexTimeout` | `600` | Codex 실행 한 번의 시간 제한(초). Stop hook은 hook 제한 시간(1800초) 안에 끝나도록 남은 시간에 맞춰 이 값을 더 줄인다 |
 

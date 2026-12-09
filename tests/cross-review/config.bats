@@ -95,3 +95,20 @@ EOF
     run -2 --separate-stderr review --scope docs
     [ -z "$output" ]
 }
+
+@test "forbidden의 pattern을 awk가 정규식으로 읽지 못하면 읽지 못한 pattern을 모두 알린다(보완 사항 21)" {
+    cat > "$CONFIG" <<'JSON'
+{
+  "forbidden": [
+    {"label": "열린 대괄호", "pattern": "["},
+    {"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"},
+    {"label": "경로", "pattern": "/etc/(passwd"}
+  ]
+}
+JSON
+    run -2 --separate-stderr review --print-prompt
+    [[ "${stderr_lines[0]}" == "설정 파일의 값이 잘못됐다("*"/.claude/cross-review/config.json)" ]]
+    has_line '- forbidden: pattern을 awk 정규식으로 읽지 못한다(지금 값: "[")'
+    has_line '- forbidden: pattern을 awk 정규식으로 읽지 못한다(지금 값: "/etc/(passwd")'
+    [ "${#stderr_lines[@]}" -eq 3 ]
+}

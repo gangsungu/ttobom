@@ -153,7 +153,8 @@ PATHSPEC+=("${EXCLUDES[@]}")
 DIFF="$(mktemp)"
 PAT="$(mktemp)"
 GIT_ERR="$(mktemp)"
-trap 'rm -f "$DIFF" "$PAT" "$GIT_ERR"' EXIT
+CHECK_ERR="$(mktemp)"
+trap 'rm -f "$DIFF" "$PAT" "$GIT_ERR" "$CHECK_ERR"' EXIT
 
 # git 명령이 실패하면 변경분이 없는 것으로 넘어가지 않고 끝낸다. 실패를 무시하면 EMPTY_DIFF를 내거나
 # 일부 변경만으로 해시를 내고, Stop hook은 그 해시를 기록해 다음 Stop에서 이 변경분을 다시 보지 않는다.
@@ -264,15 +265,27 @@ if [ "$SCOPE" = docs ]; then
         0|1) ;;
         *) echo "설정 파일의 emailCheck를 읽지 못했다: $CONFIG" >&2; exit 2 ;;
     esac
+    # 이메일은 주소마다 예시인지 본다. 줄 단위로 보면 같은 줄의 예시 주소가 실제 주소를 가린다.
+    # 예시는 example.으로 시작하는 도메인과 a@b.com처럼 한 글자 도메인이다.
     HITS="$(awk -F'\t' -v email="$EMAIL" '
         FILENAME == ARGV[1] { if ($2 != "") { n++; lab[n] = $1; pat[n] = $2 }; next }
         /^\+\+\+ / { file = substr($0, 7); next }
         /^\+/ {
             line = substr($0, 2)
             for (i = 1; i <= n; i++) if (line ~ pat[i]) { print file ": [" lab[i] "] " line; next }
-            if (email == 1 && line ~ /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z][A-Za-z]+/ \
-                && line !~ /@(example\.|[a-z]\.com)/) print file ": [email] " line
-        }' "$PAT" "$DIFF")"
+            if (email != 1) next
+            rest = line
+            while (match(rest, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z][A-Za-z]+/)) {
+                addr = substr(rest, RSTART, RLENGTH)
+                rest = substr(rest, RSTART + RLENGTH)
+                if (addr !~ /@example\./ && addr !~ /@[a-z]\.com$/) { print file ": [email] " line; next }
+            }
+        }' "$PAT" "$DIFF" 2> "$CHECK_ERR")" || {
+        # awk는 읽지 못하는 pattern을 만나면 그 자리에서 멈춰 나머지 검사도 하지 않는다.
+        # 결과가 비었다고 CLEAN을 내면 걸러야 할 줄이 그대로 지나가므로 실패로 끝낸다.
+        printf '문서 검사를 끝내지 못했다: %s\n' "$(head -n 1 "$CHECK_ERR" | tr -d '\r')" >&2
+        exit 2
+    }
     [ -n "$HITS" ] || { echo "CLEAN"; exit 0; }
     reserve_out
     cp "$DIFF" "$STEM.diff"

@@ -104,9 +104,29 @@ check_config() {
         printf '설정 파일을 읽지 못했다(%s): %s\n' "$CONFIG" "${out%%$'\n'*}" >&2
         return 1
     fi
+    # pattern은 형식이 맞을 때만 꺼낼 수 있으므로 형식 검사를 통과한 뒤에 본다.
+    [ -n "$out" ] || out="$(bad_patterns)"
     [ -z "$out" ] && return 0
     printf '설정 파일의 값이 잘못됐다(%s)\n%s\n' "$CONFIG" "$out" >&2
     return 1
+}
+
+# forbidden의 pattern을 awk 정규식으로 읽어 보고, 읽지 못한 것을 check_config의 형식으로 출력한다.
+# docs scope는 모든 pattern과 이메일 검사를 awk 한 번으로 돌린다. 읽지 못하는 pattern이 하나라도 있으면
+# awk가 그 자리에서 멈춰 나머지 검사도 하지 않는다.
+bad_patterns() {
+    local pats p bad=()
+    pats="$(jq -r '(.forbidden // [])[].pattern' "$CONFIG" | tr -d '\r')"
+    [ -n "$pats" ] || return 0
+    # 보통은 모두 읽히므로 awk 한 번으로 확인하고, 실패했을 때만 하나씩 다시 본다.
+    printf '%s\n' "$pats" | awk '{ if ("" ~ $0) n++ }' 2>/dev/null && return 0
+    while IFS= read -r p; do
+        printf '%s\n' "$p" | awk '{ if ("" ~ $0) n++ }' 2>/dev/null || bad+=("$p")
+    done <<< "$pats"
+    [ ${#bad[@]} -gt 0 ] || return 0
+    # 지금 값은 설정 파일에 적는 형태(JSON 문자열)로 보여 준다. 인자로 넘기면 Git Bash가 /로 시작하는 값을
+    # Windows 경로로 바꾸므로 stdin으로 넘긴다.
+    printf '%s\n' "${bad[@]}" | jq -rR '"- forbidden: pattern을 awk 정규식으로 읽지 못한다(지금 값: \(tojson))"' | tr -d '\r'
 }
 
 # 아래 두 함수는 check_config를 통과한 설정에서 부른다. 형식이 맞으므로 jq가 실패하지 않는다.
