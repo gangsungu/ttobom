@@ -7,6 +7,8 @@
 #   docs   그 밖의 문서는 Codex를 호출하지 않고 금지 항목(forbidden · 이메일)만 grep한다.
 #          문서는 판단 근거가 저장소 밖에 있는 경우가 많아 열린 리뷰의 효과가 낮다.
 # --fingerprint  점검하지 않고 변경분 해시만 출력한다. Stop hook이 같은 변경분을 다시 점검하지 않으려고 쓴다.
+#                --scope에 code,design,docs처럼 여러 scope를 주면 scope마다 "<scope> <해시|EMPTY_DIFF>"를 한 줄씩 낸다.
+#                한 scope의 변경분을 만들지 못하면 그 줄은 "<scope> ERROR <이유>"이고, 나머지 scope는 계속 보고 2로 끝난다.
 # --print-prompt Codex에 보낼 프롬프트만 출력한다(설정 확인용).
 # --only         저장소 루트 기준 경로를 한 줄에 하나씩 적은 파일을 받아, 그 파일만 점검한다.
 # --config       생략하면 저장소 루트부터 상위로 올라가며 .claude/cross-review/config.json을 찾는다.
@@ -37,19 +39,37 @@ while [ $# -gt 0 ]; do
     esac
 done
 BASE="${1:-HEAD}"
-case "$SCOPE" in
-    code|design|plan|docs) ;;
-    *) echo "알 수 없는 scope: $SCOPE" >&2; exit 2 ;;
-esac
+IFS=, read -ra SCOPES <<< "$SCOPE"
+[ ${#SCOPES[@]} -gt 0 ] || SCOPES=("")
+for s in "${SCOPES[@]}"; do
+    case "$s" in
+        code|design|plan|docs) ;;
+        *) echo "알 수 없는 scope: $s" >&2; exit 2 ;;
+    esac
+done
+if [ ${#SCOPES[@]} -gt 1 ] && [ "$MODE" != fingerprint ]; then
+    echo "scope를 여럿 줄 수 있는 것은 --fingerprint뿐이다: $SCOPE" >&2
+    exit 2
+fi
+SCOPE="${SCOPES[0]}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Stop hook이 응답마다 실행하므로 프로그램을 덜 띄운다. Git Bash에서는 서브셸이나 dirname을 띄울 때마다 시간이 걸린다.
+# 절대 경로로 실행됐으면 스크립트 폴더를 문자열로 구한다.
+SCRIPT_DIR="${BASH_SOURCE[0]//\\//}"
+case "$SCRIPT_DIR" in
+    /*/*|[A-Za-z]:/*/*) SCRIPT_DIR="${SCRIPT_DIR%/*}" ;;
+    *) SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ;;
+esac
 . "$SCRIPT_DIR/lib.sh"
 PROMPT_DIR="$SCRIPT_DIR/../prompts"
 
-# 아래에서 저장소 루트로 cd하므로 목록 파일 경로를 먼저 절대 경로로 바꾼다.
+# 아래에서 저장소 루트로 cd하므로 목록 파일 경로를 먼저 절대 경로로 바꾼다. 이미 절대 경로면 그대로 쓴다.
 if [ -n "$ONLY" ]; then
     [ -f "$ONLY" ] || { echo "--only 목록 파일이 없다: $ONLY" >&2; exit 2; }
-    ONLY="$(cd "$(dirname "$ONLY")" && pwd)/$(basename "$ONLY")"
+    case "$ONLY" in
+        /*|[A-Za-z]:/*) ;;
+        *) ONLY="$(cd "$(dirname "$ONLY")" && pwd)/$(basename "$ONLY")" ;;
+    esac
 fi
 if [ -n "$VERDICTS" ]; then
     [ -f "$VERDICTS" ] || { echo "--verdicts 판정 파일이 없다: $VERDICTS" >&2; exit 2; }
@@ -62,8 +82,19 @@ if [ -z "$CONFIG" ]; then
 fi
 # 깨진 설정을 기본값으로 읽고 리뷰하지 않도록, 값을 읽기 전에 검사한다. --print-prompt도 검사한다.
 check_config || exit 2
-CONFIG_DIR="$(cd "$(dirname "$CONFIG")" && pwd)"
-PROJECT_ROOT="$(cd "$CONFIG_DIR/../.." && pwd)"
+# 설정이 기본 위치(<프로젝트 루트>/.claude/cross-review/config.json)의 절대 경로면 설정 폴더와 프로젝트 루트를
+# 문자열로 구한다. 아니면 cd · pwd로 구한다(서브셸을 띄우면 Git Bash에서 그만큼 걸린다).
+CONFIG_DIR=""
+case "$CONFIG" in
+    *//*|*/./*|*/../*) ;;
+    /*"/$CONFIG_REL"|[A-Za-z]:/*"/$CONFIG_REL")
+        CONFIG_DIR="${CONFIG%/*}"
+        PROJECT_ROOT="${CONFIG%/"$CONFIG_REL"}" ;;
+esac
+if [ -z "$CONFIG_DIR" ]; then
+    CONFIG_DIR="$(cd "$(dirname "$CONFIG")" && pwd)"
+    PROJECT_ROOT="$(cd "$CONFIG_DIR/../.." && pwd)"
+fi
 
 # 프로젝트에 prompt-<scope>.md가 있으면 그대로 쓰고, 없으면 플러그인 기본 프롬프트의
 # {{PROJECT_CONTEXT}} 줄을 context.md · context-<scope>.md 내용으로 채운다.
@@ -108,8 +139,27 @@ if [ "$MODE" = prompt ]; then
     exit 0
 fi
 
+# 아래에서 쓸 설정 값 넷을 jq 한 번으로 읽는다. 값마다 jq를 띄우면 Git Bash에서 그만큼 걸린다.
+# 줄마다 "<키><탭><값>"이고 배열은 원소마다 한 줄이다. 배열의 빈 문자열은 건너뛰고, 남은 것이 없으면 기본값을 쓴다.
+OUT_CFG=""
+CFG_EXCLUDE=()
+DESIGN_PATHS=()
+PLAN_PATHS=()
+while IFS=$'\t' read -r k v; do
+    v="${v%$'\r'}"
+    case "$k" in
+        output)  OUT_CFG="$v" ;;
+        exclude) [ -n "$v" ] && CFG_EXCLUDE+=("$v") ;;
+        design)  [ -n "$v" ] && DESIGN_PATHS+=("$v") ;;
+        plan)    [ -n "$v" ] && PLAN_PATHS+=("$v") ;;
+    esac
+done < <(jq -r '"output\t\(.output // "")", "exclude\t\((.exclude // [])[])",
+                "design\t\((.paths.design // [])[])", "plan\t\((.paths.plan // [])[])"' "$CONFIG")
+[ -n "$OUT_CFG" ] || OUT_CFG=.claude/cross-reviews
+[ ${#DESIGN_PATHS[@]} -gt 0 ] || DESIGN_PATHS=(docs/design)
+[ ${#PLAN_PATHS[@]} -gt 0 ] || PLAN_PATHS=(docs/plan)
+
 # 결과는 config의 output(기본 .claude/cross-reviews, 프로젝트 루트 기준)에 저장한다.
-OUT_CFG="$(cfg_value '.output' .claude/cross-reviews)"
 case "$OUT_CFG" in
     /*|[A-Za-z]:*) OUT_DIR="$(to_mixed "$OUT_CFG")" ;;
     *) OUT_DIR="$(to_mixed "$PROJECT_ROOT/$OUT_CFG")" ;;
@@ -130,31 +180,20 @@ LOCK_EXCLUDES=(
 
 # config의 exclude와, 저장소 안에 있는 결과 폴더 · 설정 폴더를 모든 scope에서 제외한다.
 EXCLUDES=()
-while IFS= read -r e; do
-    [ -n "$e" ] && EXCLUDES+=(":(exclude)$e")
-done < <(cfg_list '.exclude')
+for e in ${CFG_EXCLUDE[@]+"${CFG_EXCLUDE[@]}"}; do
+    EXCLUDES+=(":(exclude)$e")
+done
 for d in "$OUT_DIR" "$(to_mixed "$CONFIG_DIR")"; do
     [[ "${d,,}" == "${TOP,,}/"* ]] && EXCLUDES+=(":(exclude)${d:${#TOP}+1}")
 done
 
-mapfile -t DESIGN_PATHS < <(cfg_list '.paths.design' docs/design)
-mapfile -t PLAN_PATHS < <(cfg_list '.paths.plan' docs/plan)
-
-case "$SCOPE" in
-    code)   PATHSPEC=(. "${LOCK_EXCLUDES[@]}" ':(exclude)*.md' ':(exclude)docs') ;;
-    design) PATHSPEC=("${DESIGN_PATHS[@]}") ;;
-    plan)   PATHSPEC=("${PLAN_PATHS[@]}") ;;
-    docs)
-        PATHSPEC=('*.md' 'docs')
-        for d in "${DESIGN_PATHS[@]}"; do PATHSPEC+=(":(exclude)$d"); done ;;
-esac
-PATHSPEC+=("${EXCLUDES[@]}")
-
-DIFF="$(mktemp)"
-PAT="$(mktemp)"
-GIT_ERR="$(mktemp)"
-CHECK_ERR="$(mktemp)"
-trap 'rm -f "$DIFF" "$PAT" "$GIT_ERR" "$CHECK_ERR"' EXIT
+# 임시 파일은 폴더 하나에 둔다. Git Bash에서는 mktemp를 띄울 때마다 시간이 걸린다.
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+DIFF="$TMP_DIR/diff"
+PAT="$TMP_DIR/patterns"
+GIT_ERR="$TMP_DIR/git.err"
+CHECK_ERR="$TMP_DIR/check.err"
 
 # git 명령이 실패하면 변경분이 없는 것으로 넘어가지 않고 끝낸다. 실패를 무시하면 EMPTY_DIFF를 내거나
 # 일부 변경만으로 해시를 내고, Stop hook은 그 해시를 기록해 다음 Stop에서 이 변경분을 다시 보지 않는다.
@@ -190,44 +229,83 @@ only_filter() {
         tolower($0) in want'
 }
 
-# 1) 추적 중인 파일의 변경
-if [ -z "$ONLY" ]; then
-    git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
-else
-    # scope 안에서 변경된 파일 중 목록에 있는 것만 diff한다.
-    # git이 한글 경로를 \355…처럼 이스케이프하면 목록과 맞지 않으므로 quotePath를 끈다.
-    # 프로세스 치환으로 읽으면 git의 실패를 알 수 없으므로 먼저 변수에 받는다.
-    NAMES="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
-        || git_fail "변경된 파일 목록을 만들지 못했다"
-    FILES=()
-    [ -z "$NAMES" ] || mapfile -t FILES < <(printf '%s\n' "$NAMES" | only_filter)
-    if [ ${#FILES[@]} -gt 0 ]; then
-        git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
+# SCOPE의 변경분을 DIFF에 만든다. git 명령이 실패하면 stderr 첫 줄에 이유를 적고 2로 끝낸다(exit).
+build_diff() {
+    local PATHSPEC=() NAMES FILES=() UNTRACKED f d err rc
+    case "$SCOPE" in
+        code)   PATHSPEC=(. "${LOCK_EXCLUDES[@]}" ':(exclude)*.md' ':(exclude)docs') ;;
+        design) PATHSPEC=("${DESIGN_PATHS[@]}") ;;
+        plan)   PATHSPEC=("${PLAN_PATHS[@]}") ;;
+        docs)
+            PATHSPEC=('*.md' 'docs')
+            for d in "${DESIGN_PATHS[@]}"; do PATHSPEC+=(":(exclude)$d"); done ;;
+    esac
+    PATHSPEC+=("${EXCLUDES[@]}")
+    : > "$DIFF"
+    : > "$GIT_ERR"
+
+    # 1) 추적 중인 파일의 변경
+    if [ -z "$ONLY" ]; then
+        git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
+    else
+        # scope 안에서 변경된 파일 중 목록에 있는 것만 diff한다.
+        # git이 한글 경로를 \355…처럼 이스케이프하면 목록과 맞지 않으므로 quotePath를 끈다.
+        # 프로세스 치환으로 읽으면 git의 실패를 알 수 없으므로 먼저 변수에 받는다.
+        NAMES="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
+            || git_fail "변경된 파일 목록을 만들지 못했다"
+        [ -z "$NAMES" ] || mapfile -t FILES < <(printf '%s\n' "$NAMES" | only_filter)
+        if [ ${#FILES[@]} -gt 0 ]; then
+            git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
+        fi
     fi
+
+    # 2) 추적하지 않는(untracked) 새 파일. git diff에는 나오지 않는다.
+    #    git add -N은 인덱스를 변경하고, 나중에 되돌리다가 사용자가 스테이징한 내용까지 지울 수 있다.
+    #    인덱스를 건드리지 않도록 --no-index로 diff를 만든다.
+    UNTRACKED="$(git -c core.quotePath=false ls-files --others --exclude-standard -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
+        || git_fail "새 파일 목록을 만들지 못했다"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        # git diff --no-index는 차이가 있으면 1을 반환한다. git 2.35에서는 파일에 접근하지 못해 오류를 낼 때도 1을 반환했다.
+        # 종료 코드로는 둘을 가리지 못하므로 diff 전에 파일을 읽을 수 있는지 보고, stderr의 오류 줄도 확인한다.
+        # 목록을 만든 뒤 지워진 파일은 리뷰할 내용이 없으므로 건너뛴다.
+        if [ ! -L "$f" ]; then
+            [ -e "$f" ] || continue
+            [ -r "$f" ] || { echo "새 파일의 diff를 만들지 못했다($f): 파일을 읽을 수 없다" >&2; exit 2; }
+        fi
+        err="$(git diff --no-index /dev/null "$f" 2>&1 >> "$DIFF")"
+        rc=$?
+        if [ "$rc" -gt 1 ] || grep -qE '^(fatal|error):' <<< "$err"; then
+            printf '%s\n' "$err" >> "$GIT_ERR"
+            git_fail "새 파일의 diff를 만들지 못했다($f)"
+        fi
+    done < <(printf '%s\n' "$UNTRACKED" | only_filter)
+    return 0
+}
+
+# scope를 여럿 받은 --fingerprint. scope마다 따로 실행하던 때처럼 한 scope의 실패가 다른 scope의 결과를 막지 않도록,
+# 변경분은 scope마다 서브셸에서 만든다(git_fail의 exit가 그 서브셸만 끝낸다).
+if [ "$MODE" = fingerprint ] && [ ${#SCOPES[@]} -gt 1 ]; then
+    status=0
+    for SCOPE in "${SCOPES[@]}"; do
+        if ( build_diff ) 2> "$TMP_DIR/scope.err"; then
+            if [ -s "$DIFF" ]; then
+                read -r hash _ < <(sha256sum < "$DIFF")
+                printf '%s %s\n' "$SCOPE" "$hash"
+            else
+                printf '%s EMPTY_DIFF\n' "$SCOPE"
+            fi
+        else
+            cat "$TMP_DIR/scope.err" >&2
+            why="$(head -n 1 "$TMP_DIR/scope.err" | tr -d '\r')"
+            printf '%s ERROR %s\n' "$SCOPE" "${why:-오류 메시지 없음}"
+            status=2
+        fi
+    done
+    exit "$status"
 fi
 
-# 2) 추적하지 않는(untracked) 새 파일. git diff에는 나오지 않는다.
-#    git add -N은 인덱스를 변경하고, 나중에 되돌리다가 사용자가 스테이징한 내용까지 지울 수 있다.
-#    인덱스를 건드리지 않도록 --no-index로 diff를 만든다.
-UNTRACKED="$(git -c core.quotePath=false ls-files --others --exclude-standard -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
-    || git_fail "새 파일 목록을 만들지 못했다"
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    # git diff --no-index는 차이가 있으면 1을 반환한다. git 2.35에서는 파일에 접근하지 못해 오류를 낼 때도 1을 반환했다.
-    # 종료 코드로는 둘을 가리지 못하므로 diff 전에 파일을 읽을 수 있는지 보고, stderr의 오류 줄도 확인한다.
-    # 목록을 만든 뒤 지워진 파일은 리뷰할 내용이 없으므로 건너뛴다.
-    if [ ! -L "$f" ]; then
-        [ -e "$f" ] || continue
-        [ -r "$f" ] || { echo "새 파일의 diff를 만들지 못했다($f): 파일을 읽을 수 없다" >&2; exit 2; }
-    fi
-    err="$(git diff --no-index /dev/null "$f" 2>&1 >> "$DIFF")"
-    rc=$?
-    if [ "$rc" -gt 1 ] || grep -qE '^(fatal|error):' <<< "$err"; then
-        printf '%s\n' "$err" >> "$GIT_ERR"
-        git_fail "새 파일의 diff를 만들지 못했다($f)"
-    fi
-done < <(printf '%s\n' "$UNTRACKED" | only_filter)
-
+build_diff
 [ -s "$DIFF" ] || { echo "EMPTY_DIFF"; exit 0; }
 [ "$MODE" = fingerprint ] && { sha256sum "$DIFF" | cut -d' ' -f1; exit 0; }
 

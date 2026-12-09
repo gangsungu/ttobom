@@ -91,6 +91,25 @@ code_state() {
     [ "$(field .decision)" = block ]
 }
 
+@test "scope가 여럿이면 한 scope의 변경분을 계산하지 못해도 나머지 scope는 점검한다" {
+    set_config '{"stopScopes": ["code", "docs"]}'
+    printf '# r\n' > "$REPO/README.md"
+    git -C "$REPO" add README.md
+    git -C "$REPO" commit -qm readme
+    printf '# r2\n' >> "$REPO/README.md"
+    printf 'n\n' > "$REPO/new.js"
+    write_transcript "$(top "$REPO")/app.js" "$(top "$REPO")/new.js" "$(top "$REPO")/README.md"
+    use_fake git
+    # 새 파일(new.js)이 있는 code scope만 실패한다.
+    export FAKE_GIT_FAIL=no-index
+    run -0 --separate-stderr hook stop-hook
+    [ "$(message)" = "교차 리뷰: 실패 1 · 지적 없음 1
+- repo code: 변경분을 계산하지 못해 리뷰하지 않았다(새 파일의 diff를 만들지 못했다(new.js): error: Could not access 'new.js')
+- repo docs: 지적 없음" ]
+    [ -z "$(code_state)" ]
+    [ "$(codex_calls)" -eq 0 ]
+}
+
 @test "codex가 PATH에 없으면 알리고, 설치한 뒤 다음 Stop에서 리뷰한다" {
     hide_cmd codex
     run -0 --separate-stderr hook stop-hook

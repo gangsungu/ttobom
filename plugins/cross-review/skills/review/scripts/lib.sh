@@ -5,8 +5,14 @@
 CONFIG_REL=".claude/cross-review/config.json"
 
 # 경로를 D:/a/b 형식으로 변환한다. MSYS 경로(/d/a/b)와 역슬래시 경로를 모두 받는다.
+# Stop hook은 응답마다 실행되는데, Git Bash에서는 cygpath를 띄울 때마다 수십 ms가 걸린다. 이미 D:/a/b 형식이고
+# cygpath가 정리할 부분(//, ., ..)이 없으면 드라이브 문자만 대문자로 바꿔 cygpath와 같은 결과를 낸다.
 to_mixed() {
     local p="${1//\\//}"
+    case "$p" in
+        *//*|*/./*|*/../*|*/.|*/..) ;;
+        [A-Za-z]:/*) printf '%s\n' "${p^}"; return 0 ;;
+    esac
     if command -v cygpath >/dev/null 2>&1; then cygpath -m "$p"; else printf '%s\n' "$p"; fi
 }
 
@@ -48,7 +54,14 @@ project_dir() {
 # .git이 폴더인 일반 저장소는 본 작업 트리가 이미 지나온 폴더이므로 git을 실행하지 않는다.
 find_config() {
     local start d up common wt=0
-    start="$(cd "$1" 2>/dev/null && pwd)" || return 1
+    # 절대 경로는 그대로 쓴다. cd · pwd로 정리하면 서브셸을 띄워야 해서, 설정이 없는 프로젝트에서도 그만큼 걸린다.
+    case "$1" in
+        /*|[A-Za-z]:/*)
+            [ -d "$1" ] || return 1
+            start="$1"
+            [ "$start" = / ] || start="${start%/}" ;;
+        *) start="$(cd "$1" 2>/dev/null && pwd)" || return 1 ;;
+    esac
     d="$start"
     while :; do
         if [ -f "${d%/}/$CONFIG_REL" ]; then to_mixed "${d%/}/$CONFIG_REL"; return 0; fi
@@ -97,26 +110,34 @@ end end'
 # docs scope는 금지 패턴과 이메일 검사가 꺼진 채 CLEAN을 낸다.
 check_config() {
     local out rc
-    out="$(jq -rs "$CONFIG_RULES" "$CONFIG" 2>&1)"
+    # 형식이 맞으면 forbidden의 pattern을 줄마다 "P:"를 붙여 함께 꺼낸다. hook이 응답마다 부르므로 jq를 한 번만 띄운다.
+    # pattern은 형식이 맞을 때만 꺼낼 수 있으므로 형식 오류가 있으면 오류만 낸다.
+    out="$(jq -rs "[$CONFIG_RULES] as \$errs
+        | if (\$errs | length) > 0 then \$errs[]
+          else (.[0].forbidden // [])[].pattern | split(\"\n\")[] | \"P:\" + . end" "$CONFIG" 2>&1)"
     rc=$?
     out="${out//$'\r'/}"
     if [ "$rc" -ne 0 ]; then
         printf '설정 파일을 읽지 못했다(%s): %s\n' "$CONFIG" "${out%%$'\n'*}" >&2
         return 1
     fi
-    # pattern은 형식이 맞을 때만 꺼낼 수 있으므로 형식 검사를 통과한 뒤에 본다.
-    [ -n "$out" ] || out="$(bad_patterns)"
+    case "$out" in
+        ""|P:*) out="$(bad_patterns "$out")" ;;
+    esac
     [ -z "$out" ] && return 0
     printf '설정 파일의 값이 잘못됐다(%s)\n%s\n' "$CONFIG" "$out" >&2
     return 1
 }
 
-# forbidden의 pattern을 awk 정규식으로 읽어 보고, 읽지 못한 것을 check_config의 형식으로 출력한다.
+# check_config가 꺼낸 pattern("P:<pattern>" 줄)을 awk 정규식으로 읽어 보고, 읽지 못한 것을 check_config의 형식으로 출력한다.
 # docs scope는 모든 pattern과 이메일 검사를 awk 한 번으로 돌린다. 읽지 못하는 pattern이 하나라도 있으면
 # awk가 그 자리에서 멈춰 나머지 검사도 하지 않는다.
 bad_patterns() {
-    local pats p bad=()
-    pats="$(jq -r '(.forbidden // [])[].pattern' "$CONFIG" | tr -d '\r')"
+    local pats="" p bad=()
+    while IFS= read -r p; do
+        [ "${p:0:2}" = "P:" ] && pats="$pats${p:2}"$'\n'
+    done <<< "$1"
+    pats="${pats%$'\n'}"
     [ -n "$pats" ] || return 0
     # 보통은 모두 읽히므로 awk 한 번으로 확인하고, 실패했을 때만 하나씩 다시 본다.
     printf '%s\n' "$pats" | awk '{ if ("" ~ $0) n++ }' 2>/dev/null && return 0
@@ -151,9 +172,12 @@ cfg_list() {
 state_root() { to_mixed "${CLAUDE_PLUGIN_DATA:-$HOME/.claude/cross-review-data}/state"; }
 
 # 상태 파일 이름. 이름이 같은 저장소가 겹치지 않게 경로 해시를 붙인다.
+# Stop hook이 응답마다 부르므로 basename · cut 대신 문자열로 자른다.
 repo_key() {
-    printf '%s-%s\n' "$(basename "$1" | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')" \
-        "$(printf '%s' "${1,,}" | sha1sum | cut -c1-8)"
+    local name="${1%/}" hash
+    name="${name##*/}"
+    read -r hash _ < <(printf '%s' "${1,,}" | sha1sum)
+    printf '%s-%s\n' "$(printf '%s' "$name" | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '_')" "${hash:0:8}"
 }
 
 # 리뷰할 저장소 루트를 출력한다. 세션 디렉터리가 저장소 안이면 그 저장소 하나,

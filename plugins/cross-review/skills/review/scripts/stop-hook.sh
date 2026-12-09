@@ -7,17 +7,29 @@
 # CROSS_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 지난 판정 행 수, 대상 파일, 변경분 해시만 출력한다(동작 확인용).
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 설정이 없는 프로젝트에서도 응답마다 실행되므로, 설정 파일을 찾을 때까지는 다른 프로그램을 띄우지 않는다.
+# Git Bash에서는 프로그램(dirname · cat · cygpath · jq)이나 서브셸을 띄울 때마다 수십~수백 ms가 걸린다.
+# hook은 절대 경로로 실행되므로 스크립트 폴더를 문자열로 구한다. 설치 경로의 역슬래시는 /로 바꾼다.
+SCRIPT_DIR="${BASH_SOURCE[0]//\\//}"
+case "$SCRIPT_DIR" in
+    /*/*|[A-Za-z]:/*/*) SCRIPT_DIR="${SCRIPT_DIR%/*}" ;;
+    *) SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ;;
+esac
 . "$SCRIPT_DIR/lib.sh"
 DRY_RUN="${CROSS_REVIEW_DRY_RUN:-0}"
 
-INPUT="$(cat)"
-# 설정 파일부터 찾는다. 설정이 없는 프로젝트에서도 응답마다 실행되므로, 그때는 jq를 부르지 않고 끝낸다.
-# jq는 Windows에서 한 번 실행에 수백 ms가 걸렸다. hook에는 CLAUDE_PROJECT_DIR이 있어 project_dir도 jq를 쓰지 않는다.
+IFS= read -r -d '' INPUT || true
+# 설정 파일부터 찾는다. hook에는 CLAUDE_PROJECT_DIR이 있어 project_dir도 jq를 쓰지 않는다.
 PROJECT="$(project_dir "$INPUT")"
 CONFIG="$(find_config "$PROJECT")" || exit 0
+# 입력에서 쓸 값을 jq 한 번으로 읽는다. jq가 없으면 모두 비고, 아래에서 jq가 없다고 알린다.
+{ IFS= read -r ACTIVE; IFS= read -r SESSION; IFS= read -r TRANSCRIPT; } \
+    <<< "$(jq -r '(.stop_hook_active // false), (.session_id // "unknown"), (.transcript_path // "")' <<< "$INPUT" 2>/dev/null)"
+ACTIVE="${ACTIVE%$'\r'}"
+SESSION="${SESSION%$'\r'}"
+TRANSCRIPT="${TRANSCRIPT%$'\r'}"
 # 결과를 분류하느라 이어진 턴이면 다시 점검하지 않는다(무한 반복 방지).
-[ "$(jq -r '.stop_hook_active // false' <<< "$INPUT" | tr -d '\r')" = "true" ] && exit 0
+[ "$ACTIVE" = "true" ] && exit 0
 # 설정은 있는데 jq가 없으면 세션 기록을 읽지 못해 고친 파일이 없는 것처럼 아무 메시지 없이 끝났다. 끝내기 전에 알린다.
 # codex는 리뷰를 실행하기 직전에 확인한다. docs scope는 codex를 쓰지 않는다.
 MISSING="$(missing_cmds jq sha1sum sha256sum)"
@@ -31,8 +43,6 @@ if ! CONFIG_ERR="$(check_config 2>&1)"; then
 $CONFIG_ERR"
     exit 0
 fi
-SESSION="$(jq -r '.session_id // "unknown"' <<< "$INPUT" | tr -d '\r')"
-TRANSCRIPT="$(jq -r '.transcript_path // empty' <<< "$INPUT" | tr -d '\r')"
 
 STATE_ROOT="$(state_root)"
 START_DIR="$STATE_ROOT/$SESSION"
@@ -42,7 +52,7 @@ if [ "$DRY_RUN" = 1 ]; then
     trap 'rm -rf "$STATE_DIR"' EXIT
 else
     STATE_DIR="$START_DIR"
-    mkdir -p "$STATE_DIR"
+    [ -d "$STATE_DIR" ] || mkdir -p "$STATE_DIR"
     # 상태 파일을 덮어써도 폴더 시각은 바뀌지 않는다. 오래 쉬었다 이어 한 세션의 폴더가 아래에서 지워지지 않도록 갱신한다.
     touch "$STATE_DIR"
     # 2주 넘게 갱신되지 않은 세션 상태는 지운다.
@@ -52,9 +62,22 @@ fi
 # 같은 폴더에서 여러 세션이 동시에 작업할 수 있다. 이 세션이 고친 파일로 거르지 않으면 다른 세션의 변경분까지 리뷰하게 된다.
 OWNED="$(edited_paths "$TRANSCRIPT" | map_to_repos "$(candidate_repos "$PROJECT")")"
 [ -n "$OWNED" ] || exit 0
-mapfile -t SCOPES < <(cfg_list '.stopScopes' code)
-BASE_MODE="$(cfg_value '.base' head)"
-CODEX_TIMEOUT="$(cfg_value '.codexTimeout' 600)"
+# stopScopes와 base를 jq 한 번으로 읽는다. 줄마다 "<키><탭><값>"이다. 값이 없으면 기본값(code · head)을 쓴다.
+SCOPES=()
+BASE_MODE=""
+while IFS=$'\t' read -r k v; do
+    v="${v%$'\r'}"
+    case "$k" in
+        scope) SCOPES+=("$v") ;;
+        base)  BASE_MODE="$v" ;;
+    esac
+done < <(jq -r '"scope\t\((.stopScopes // [])[])", "base\t\(.base // "")"' "$CONFIG")
+[ ${#SCOPES[@]} -gt 0 ] || SCOPES=(code)
+[ -n "$BASE_MODE" ] || BASE_MODE=head
+# Codex로 리뷰할 때만 읽는다(바뀐 것이 없으면 jq를 띄우지 않는다).
+CODEX_TIMEOUT=""
+# scope별 해시. 저장소마다 비우고 다시 채운다.
+declare -A FP=()
 # hooks.json의 timeout(1800초)에 걸리면 이미 끝난 결과도 전달하지 못한다.
 # 그보다 먼저 끝나도록 Codex 실행마다 남은 시간에 맞춰 시간 제한을 줄이고, 남은 시간이 너무 적으면 다음 Stop으로 미룬다.
 BUDGET="${CROSS_REVIEW_BUDGET:-1680}"
@@ -101,18 +124,36 @@ while IFS= read -r root; do
         printf '[%s] base=%s\n' "$label" "$base"
         sed 's/^/  file /' "$only"
     fi
+    # 모든 scope의 해시를 review.sh 한 번으로 구한다. scope마다 따로 실행하면 설정 검사와 설정 읽기를 scope 수만큼
+    # 되풀이해서, 바뀐 것이 없는 응답에도 몇 초씩 걸렸다. scope가 여럿이면 줄마다 "<scope> <결과>"가 나온다.
+    fperr="$STATE_DIR/$key.fingerprint.stderr"
+    fps="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --fingerprint \
+        --scope "$(join_by , "${SCOPES[@]}")" --only "$only" "$base" 2> "$fperr")"
+    FP=()
+    if [ ${#SCOPES[@]} -eq 1 ]; then
+        FP[${SCOPES[0]}]="$fps"
+    else
+        while read -r s r; do
+            [ -n "$s" ] && FP[$s]="$r"
+        done <<< "$fps"
+    fi
     for scope in "${SCOPES[@]}"; do
         errf="$STATE_DIR/$key.$scope.stderr"
-        fp="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --fingerprint --scope "$scope" --only "$only" "$base" 2> "$errf")"
+        fp="${FP[$scope]:-}"
         if [ "$DRY_RUN" = 1 ]; then
             printf '  %s %s\n' "$scope" "$fp"
             continue
         fi
-        if [ -z "$fp" ]; then
-            # review.sh가 해시를 내기 전에 끝났다. 빈 값끼리 비교하면 리뷰할 변경분이 없는 것으로 보고 넘어가게 된다.
-            FAILS+=("$label $scope: 변경분을 계산하지 못해 리뷰하지 않았다($(first_err "$errf"))")
-            continue
-        fi
+        # review.sh가 해시를 내기 전에 끝났거나 이 scope의 변경분을 만들지 못했다.
+        # 빈 값끼리 비교하면 리뷰할 변경분이 없는 것으로 보고 넘어가게 된다.
+        case "$fp" in
+            "")
+                FAILS+=("$label $scope: 변경분을 계산하지 못해 리뷰하지 않았다($(first_err "$fperr"))")
+                continue ;;
+            "ERROR "*)
+                FAILS+=("$label $scope: 변경분을 계산하지 못해 리뷰하지 않았다(${fp#ERROR })")
+                continue ;;
+        esac
         state="$STATE_DIR/$key.$scope"
         prev="$(cat "$state" 2>/dev/null)"
         [ "$fp" = "$prev" ] && continue
@@ -133,6 +174,7 @@ while IFS= read -r root; do
                 DEFERS+=("$label $scope: 시간이 부족해 다음 응답이 끝날 때 리뷰한다")
                 continue
             fi
+            [ -n "$CODEX_TIMEOUT" ] || CODEX_TIMEOUT="$(cfg_value '.codexTimeout' 600)"
             args=(--timeout "$((left < CODEX_TIMEOUT ? left : CODEX_TIMEOUT))")
             if [ "$VERDICTS_READY" = 0 ]; then
                 prior_verdicts "$TRANSCRIPT" > "$VERDICTS"

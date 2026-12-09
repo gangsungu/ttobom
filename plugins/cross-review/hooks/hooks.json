@@ -19,7 +19,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/stop-hook.sh\"",
             "timeout": 1800,
-            "statusMessage": "교차 리뷰 실행 중…"
+            "statusMessage": "교차 리뷰: 변경 확인 중…"
           }
         ]
       }
