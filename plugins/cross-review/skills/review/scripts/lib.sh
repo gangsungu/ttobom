@@ -243,6 +243,24 @@ prior_verdicts() {
             }'
 }
 
+# 세션 ID로 세션 기록(JSONL) 경로를 찾는다. 리뷰 스킬은 hook과 달리 기록 경로를 입력으로 받지 못한다.
+# 기록은 <Claude 설정 폴더>/projects/<작업 폴더 경로로 만든 이름>/<세션 ID>.jsonl에 있다. 이름을 만드는 규칙에
+# 기대지 않도록 projects 아래 폴더를 모두 본다. 여럿이면 가장 최근에 바뀐 것을 쓴다.
+# 서브에이전트 기록은 한 단계 더 아래에 있어 걸리지 않는다. 찾지 못하면 1을 반환한다.
+session_transcript() {
+    local id="$1" dir f found=""
+    # 경로에 넣는 값이므로 영문자 · 숫자 · `-` · `_`만 받는다(세션 ID는 UUID다).
+    case "$id" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
+    dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    dir="${dir//\\//}"
+    for f in "$dir"/projects/*/"$id".jsonl; do
+        [ -f "$f" ] || continue
+        if [ -z "$found" ] || [ "$f" -nt "$found" ]; then found="$f"; fi
+    done
+    [ -n "$found" ] || return 1
+    printf '%s\n' "$found"
+}
+
 # 표준 입력의 경로를 저장소별로 나눠 "저장소 루트<TAB>저장소 기준 경로"로 출력한다.
 # Windows 경로는 대소문자를 구분하지 않으므로 소문자로 비교한다.
 # MSYS의 sed는 UTF-8 로캘에서 한글 경로를 매칭하지 못한 적이 있어, 바이트 단위로 비교하도록 C 로캘에서 실행한다.

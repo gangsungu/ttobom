@@ -71,6 +71,33 @@ tool_line() {
     [ "$output" = '| 2 | [반박] b |' ]
 }
 
+@test "session_transcript는 projects 아래 폴더에서 세션 기록을 찾고, 여럿이면 최근 것을 고른다" {
+    export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/claude"
+    local p="$CLAUDE_CONFIG_DIR/projects"
+    mkdir -p "$p/a" "$p/b/s-1/subagents"
+    : > "$p/a/s-1.jsonl"
+    : > "$p/b/s-1.jsonl"
+    : > "$p/b/s-1/subagents/s-2.jsonl"
+    touch -t 202601010000 "$p/a/s-1.jsonl"
+    run -0 session_transcript s-1
+    [ "$output" = "$p/b/s-1.jsonl" ]
+    # 서브에이전트 기록, 빈 값, 경로를 벗어나려는 값은 찾지 않는다.
+    run -1 session_transcript s-2
+    run -1 session_transcript ''
+    run -1 session_transcript '../a/s-1'
+    # Windows 형식(역슬래시) 설정 폴더도 찾는다.
+    if command -v cygpath >/dev/null 2>&1; then
+        CLAUDE_CONFIG_DIR="$(cygpath -w "$CLAUDE_CONFIG_DIR")" run -0 session_transcript s-1
+        [[ "$output" == */projects/b/s-1.jsonl ]]
+    fi
+    # CLAUDE_CONFIG_DIR이 없으면 ~/.claude 아래를 본다.
+    mkdir -p "$BATS_TEST_TMPDIR/home/.claude/projects/c"
+    : > "$BATS_TEST_TMPDIR/home/.claude/projects/c/s-3.jsonl"
+    unset CLAUDE_CONFIG_DIR
+    HOME="$BATS_TEST_TMPDIR/home" run -0 session_transcript s-3
+    [ "$output" = "$BATS_TEST_TMPDIR/home/.claude/projects/c/s-3.jsonl" ]
+}
+
 @test "find_config는 하위 폴더에서 위로 올라가며 설정을 찾는다" {
     REPO="$BATS_TEST_TMPDIR/repo"
     make_repo "$REPO"

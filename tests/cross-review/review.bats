@@ -126,6 +126,47 @@ result_path() {
     [ "${lines[${#lines[@]}-1]}" = "| 1 | app.js | [반박] 의도한 동작이다 |" ]
 }
 
+# 테스트용 Claude 설정 폴더에 세션 기록을 만든다. 인자: 세션 ID
+make_session() {
+    export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/claude"
+    mkdir -p "$CLAUDE_CONFIG_DIR/projects/D--work"
+    TRANSCRIPT="$CLAUDE_CONFIG_DIR/projects/D--work/$1.jsonl"
+    : > "$TRANSCRIPT"
+}
+
+@test "--session이면 세션 기록에서 [반박] · [보류] 행을 찾아 Codex 프롬프트에 붙인다(한계 29)" {
+    make_session s-1
+    add_reply $'| 1 | app.js | [반박] 의도한 동작이다 |\n| 2 | app.js | [수용] 고친다 |\n| 3 | app.js | [보류] 다음 PR |'
+    run -0 --separate-stderr review --session s-1
+    [ -z "$stderr" ]
+    local stdin
+    stdin="$(cat "$FAKE_LOG/codex-stdin")"
+    [[ "$stdin" == *"## 이 세션에서 이미 판정한 지적"* ]]
+    [[ "$stdin" == *$'\n'"| 1 | app.js | [반박] 의도한 동작이다 |"$'\n'"| 3 | app.js | [보류] 다음 PR |"$'\n\n\n'"--- DIFF ---"* ]]
+    [[ "$stdin" != *"[수용]"* ]]
+}
+
+@test "--session으로 세션 기록을 찾지 못하면 경고하고 지난 판정 없이 리뷰한다" {
+    make_session s-1
+    add_reply '| 1 | app.js | [반박] 의도한 동작이다 |'
+    local id
+    # 없는 세션, 스킬이 치환하지 못한 빈 값, 경로를 벗어나려는 값
+    for id in none "" "../D--work/s-1"; do
+        run -0 --separate-stderr review --session "$id"
+        [[ "$stderr" == "경고: 지난 판정 없이 리뷰한다."* ]]
+        [[ "${lines[${#lines[@]}-1]}" == */.claude/cross-reviews/*.md ]]
+        [[ "$(cat "$FAKE_LOG/codex-stdin")" != *"이미 판정한 지적"* ]]
+    done
+    [ "$(codex_calls)" -eq 3 ]
+}
+
+@test "--verdicts와 --session을 함께 주면 리뷰하지 않고 2로 끝난다" {
+    printf '| 1 | app.js | [반박] 의도한 동작이다 |\n' > "$BATS_TEST_TMPDIR/verdicts.md"
+    run -2 review --verdicts "$BATS_TEST_TMPDIR/verdicts.md" --session s-1
+    [ "$output" = "--verdicts와 --session은 함께 쓸 수 없다" ]
+    [ "$(codex_calls)" -eq 0 ]
+}
+
 @test "docs scope는 Codex 없이 추가된 줄에서 금지 패턴과 실제 이메일 주소를 찾는다" {
     set_config '{"forbidden": [{"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"}]}'
     printf '키 AKIAABCDEFGHIJKLMNOP\n연락처 employee@company.org\n예시 user@example.com\n' > "$REPO/guide.md"
