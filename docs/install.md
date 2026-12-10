@@ -38,6 +38,7 @@ claude plugin details cross-review@claude-kit
 - `claude plugin list`는 프로젝트마다 설치한 기록을 경로 없이 같은 이름으로 나열한다. 어느 프로젝트의 기록인지는 `claude plugin list --json`의 `projectPath`로 확인한다.
 
 설치한 뒤 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터 Claude가 응답을 마칠 때마다 리뷰가 자동으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰고, 지적이 없거나 Codex 실행이 실패하면 사용자에게만 알린다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+판정 표에서 `[보류] 백로그`로 표시한 항목은 세션을 마칠 때 `/cross-review:backlog`로 백로그 파일에 옮긴다. 설정에 `backlog` 키가 있어야 한다.
 
 ## 갱신
 

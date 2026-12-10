@@ -92,6 +92,7 @@ else .[0] | if type != "object" then "- 최상위 값이 객체가 아니다(지
         "\"code\" · \"design\" · \"docs\" 가운데 고른 배열이어야 한다"),
     bad("base"; .base; IN("head", "session"); "\"head\"나 \"session\"이어야 한다"),
     bad("output"; .output; type == "string" and length > 0; "비어 있지 않은 문자열이어야 한다"),
+    bad("backlog"; .backlog; type == "string" and length > 0; "비어 있지 않은 문자열이어야 한다"),
     bad("exclude"; .exclude; strs; "문자열 배열이어야 한다"),
     bad("paths"; .paths; type == "object"; "객체여야 한다"),
     bad("paths.design"; .paths | objects | .design; strs; "문자열 배열이어야 한다"),
@@ -259,6 +260,45 @@ session_transcript() {
     done
     [ -n "$found" ] || return 1
     printf '%s\n' "$found"
+}
+
+# 판정 표에서 백로그로 표시한 행을 세션 기록에서 추출한다. /cross-review:backlog가 쓴다.
+# 칸 하나가 "[보류] 백로그"로 시작하는 표 행만 고른다. 근거 칸에 "백로그"라는 말만 있는 행이나 표 밖의 문장은 고르지 않는다.
+# 둘째 인자로 시각(세션 기록의 timestamp 형식)을 주면 그보다 뒤에 쓴 응답의 행만 고른다.
+# 같은 행은 마지막 것만 남긴다. 출력은 오래된 행부터다.
+backlog_rows() {
+    local transcript="$1" since="${2:-}"
+    [ -f "$transcript" ] || return 0
+    grep -h -e '\[보류\]' "$transcript" 2>/dev/null \
+        | jq -rR --arg since "$since" 'fromjson? | select(.type == "assistant")
+                  | select($since == "" or (.timestamp // "") > $since)
+                  | .message.content[]? | select(.type == "text") | .text' \
+        | tr -d '\r' \
+        | LC_ALL=C awk -v label="[보류]" -v mark="백로그" '
+            /^[ \t]*\|/ {
+                n = split($0, cell, "|")
+                for (i = 2; i < n; i++) {
+                    c = cell[i]; sub(/^[ \t]+/, "", c)
+                    if (index(c, label) != 1) continue
+                    c = substr(c, length(label) + 1); sub(/^[ \t]+/, "", c)
+                    if (index(c, mark) != 1) continue
+                    r = $0; sub(/^[ \t]+/, "", r); sub(/[ \t]+$/, "", r)
+                    if (r in pos) gone[pos[r]] = 1
+                    row[++m] = r; pos[r] = m
+                    break
+                }
+            }
+            END { for (i = 1; i <= m; i++) if (!gone[i]) print row[i] }'
+}
+
+# 세션 기록에서 가장 늦은 시각을 출력한다. 백로그 정리가 어디까지 봤는지 기록할 때 쓴다.
+# 끝의 200줄만 본다. 시각이 없는 줄(설정 · 상태 기록)도 있어서 마지막 줄 하나로 정하지 않고 가장 늦은 시각을 고른다.
+last_timestamp() {
+    local transcript="$1"
+    [ -f "$transcript" ] || return 0
+    tail -n 200 "$transcript" \
+        | jq -rR 'fromjson? | .timestamp // empty | strings' \
+        | tr -d '\r' | LC_ALL=C sort | tail -n 1
 }
 
 # 표준 입력의 경로를 저장소별로 나눠 "저장소 루트<TAB>저장소 기준 경로"로 출력한다.

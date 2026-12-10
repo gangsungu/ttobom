@@ -156,6 +156,13 @@ find "$PROJECT" -maxdepth 4 \( -name node_modules -o -name .git -o -name dist -o
        -o -iname 'copilot-instructions.md' -o -iname '.cursorrules' -o -path '*/.claude/rules/*.md' -o -path '*/.cursor/rules/*' \) -print 2>/dev/null \
     | awk -v p="$PROJECT/" '{ print "  " (index($0, p) == 1 ? substr($0, length(p) + 1) : $0) }' | LC_ALL=C sort | cap
 
+# 보류한 작업을 적어 두는 파일이 있으면 backlog 키의 후보가 된다. 저장소 밖(세션 폴더의 docs 등)에 둔 경우도 있어 git 추적 목록이 아니라 파일 시스템에서 찾는다.
+echo
+echo "## 백로그로 보이는 파일"
+find "$PROJECT" -maxdepth 4 \( -name node_modules -o -name .git -o -name dist -o -name build -o -name target -o -name cross-reviews \) -prune -o -type f \
+    \( -iname 'BACKLOG*.md' -o -iname 'TODO.md' -o -iname '*백로그*.md' \) -print 2>/dev/null \
+    | awk -v p="$PROJECT/" '{ print "  " (index($0, p) == 1 ? substr($0, length(p) + 1) : $0) }' | LC_ALL=C sort | cap
+
 # hook은 Claude Code 프로세스의 PATH로 실행되고, 이 스크립트도 같은 PATH로 실행된다.
 # 여기서 찾지 못한 도구는 hook에서도 찾지 못하므로, 설정하기 전에 알린다.
 echo

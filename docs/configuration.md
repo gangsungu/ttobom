@@ -1,7 +1,7 @@
 # 설정
 
 `/cross-review:setup [프로젝트 폴더]`를 입력하면 Claude가 프로젝트를 조사해 `config.json`과 `context.md` 초안을 만든다. 키마다 근거를 붙여 초안을 보여 주고, 사용자가 확인하면 파일을 쓴다. 설정이 이미 있으면 새로 만들지 않고 무엇을 바꿀지 묻는다.
-조사는 [`survey.sh`](../plugins/cross-review/skills/setup/scripts/survey.sh)가 맡는다. 저장소 구성과 `Co-Authored-By: Claude` 꼬리말이 붙은 커밋 수를 확인하고, 비밀 값이 있을 수 있는 파일, 저장소에 커밋된 빌드 결과물, 규칙 문서를 찾는다. 비밀 값은 출력하지 않고 값으로 보이는 줄의 개수만 센다.
+조사는 [`survey.sh`](../plugins/cross-review/skills/setup/scripts/survey.sh)가 맡는다. 저장소 구성과 `Co-Authored-By: Claude` 꼬리말이 붙은 커밋 수를 확인하고, 비밀 값이 있을 수 있는 파일, 저장소에 커밋된 빌드 결과물, 규칙 문서, 백로그로 보이는 파일을 찾는다. 비밀 값은 출력하지 않고 값으로 보이는 줄의 개수만 센다.
 hook이 쓰는 도구(`jq` · `sha1sum` · `sha256sum` · `codex`)가 PATH에 있는지도 확인한다. 새 PC에 설치했을 때 빠진 도구를 설정 단계에서 알 수 있다.
 서비스의 목적이나 다른 시스템과 같이 쓰는 DB 같은 업무 맥락은 코드로 알 수 없으므로 Claude가 사용자에게 묻는다.
 
@@ -24,6 +24,7 @@ hook과 `/cross-review:review`는 실행할 때마다 설정 파일을 먼저 �
 | `stopScopes` | `["code"]` | Stop hook이 실행할 scope. `code` · `design` · `docs` 중에서 고른다 |
 | `base` | `"head"` | `head`는 커밋 전 변경만 리뷰한다. `session`은 세션을 시작한 커밋부터 리뷰하므로, Claude가 세션 중에 커밋하는 프로젝트에 맞다 |
 | `output` | `".claude/cross-reviews"` | 결과 폴더. 상대 경로는 프로젝트 루트 기준이다. 결과 파일 이름은 `YYYY-MM/DD/HHMMSS.md`이고, code 외의 scope는 `HHMMSS-<scope>.md`다. 같은 이름이 이미 있으면 `HHMMSS-2.md`처럼 번호를 붙인다 |
+| `backlog` | 없음 | 보류한 작업을 적어 두는 파일. 상대 경로는 프로젝트 루트 기준이다. 판정 표에서 `[보류] 백로그`로 표시한 항목을 `/cross-review:backlog`가 이 파일로 옮긴다. 이 키가 없으면 그 스킬을 쓸 수 없다. 어디까지 정리했는지는 결과 폴더의 `.backlog/<세션 ID>`에 남긴다 |
 | `exclude` | `[]` | 모든 scope의 diff에서 제외할 pathspec |
 | `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
 | `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |

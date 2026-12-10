@@ -55,6 +55,7 @@ has_line() {
   "stopScopes": ["code", "plan"],
   "base": "sesion",
   "output": "",
+  "backlog": 1,
   "exclude": "dist",
   "paths": {"design": "docs/design", "plan": [1]},
   "forbidden": [{"label": "키"}],
@@ -69,6 +70,7 @@ EOF
     has_line '- stopScopes: "code" · "design" · "docs" 가운데 고른 배열이어야 한다(지금 값: ["code","plan"])'
     has_line '- base: "head"나 "session"이어야 한다(지금 값: "sesion")'
     has_line '- output: 비어 있지 않은 문자열이어야 한다(지금 값: "")'
+    has_line '- backlog: 비어 있지 않은 문자열이어야 한다(지금 값: 1)'
     has_line '- exclude: 문자열 배열이어야 한다(지금 값: "dist")'
     has_line '- paths.design: 문자열 배열이어야 한다(지금 값: "docs/design")'
     has_line '- paths.plan: 문자열 배열이어야 한다(지금 값: [1])'
@@ -76,7 +78,7 @@ EOF
     has_line '- emailCheck: true나 false여야 한다(지금 값: "no")'
     has_line '- codexArgs: 문자열 배열이어야 한다(지금 값: "-m o3")'
     has_line '- codexTimeout: 1 이상의 정수(초)여야 한다(지금 값: 0.5)'
-    [ "${#stderr_lines[@]}" -eq 12 ]
+    [ "${#stderr_lines[@]}" -eq 13 ]
 }
 
 @test "codexTimeout은 1 이상의 정수만 받는다" {

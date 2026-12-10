@@ -57,3 +57,13 @@ setup() {
     [[ "$output" != *supersecretvalue* ]]
     [[ "$output" == *"## 필요한 도구"* ]]
 }
+
+@test "survey.sh는 백로그로 보이는 파일을 저장소 밖 문서 폴더까지 찾는다" {
+    local p="$BATS_TEST_TMPDIR/ws"
+    make_repo "$p/backend" none
+    mkdir -p "$p/docs"
+    printf '# 백로그\n' > "$p/docs/BACKLOG.md"
+    printf '# 할 일\n' > "$p/backend/TODO.md"
+    run -0 bash "$PLUGIN_DIR/skills/setup/scripts/survey.sh" "$p"
+    [[ "$output" == *$'## 백로그로 보이는 파일\n  backend/TODO.md\n  docs/BACKLOG.md\n'* ]]
+}
