@@ -116,9 +116,10 @@ write_transcript() {
     done
 }
 
-# Claude의 응답 문단을 세션 기록에 더한다. 판정 표 행을 넣을 때 쓴다.
+# Claude의 응답 문단을 세션 기록에 더한다. 판정 표 행을 넣을 때 쓴다. 둘째 인자로 시각(timestamp)을 줄 수 있다.
 add_reply() {
-    jq -cn --arg t "$1" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}' >> "$TRANSCRIPT"
+    jq -cn --arg t "$1" --arg ts "${2:-}" \
+        '{type: "assistant", message: {content: [{type: "text", text: $t}]}} + (if $ts == "" then {} else {timestamp: $ts} end)' >> "$TRANSCRIPT"
 }
 
 # hook 입력 JSON. EXTRA_INPUT(JSON 객체)이 있으면 더한다.

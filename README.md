@@ -144,6 +144,7 @@ claude plugin install cross-review@claude-kit
 ```
 
 Claude Code를 다시 시작한 뒤, 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터는 Claude가 응답을 마칠 때마다 리뷰가 실행된다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+보류한 지적 가운데 프로젝트에서 나중에 고칠 것은 Claude가 판정 표에 `[보류] 백로그`로 표시한다. 세션을 마칠 때 `/cross-review:backlog`를 입력하면 이 항목을 모아 보여 주고, 고른 것만 설정의 `backlog` 파일에 옮긴다.
 
 ## 문서
 

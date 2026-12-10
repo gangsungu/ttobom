@@ -25,6 +25,8 @@ allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scripts/survey.sh *) Read Glob Grep
    - `repos`: 대상 폴더가 저장소가 아니고, 하위 저장소 가운데 일부만 리뷰할 때만 적는다.
    - `stopScopes`: 기본은 code다. 설계 문서를 코드와 함께 고치는 프로젝트면 `design` 추가를 제안한다. `docs`는 `forbidden` 패턴을 둘 때만 제안한다.
    - `paths.design` · `paths.plan`: 문서가 기본 위치(`docs/design` · `docs/plan`)와 다른 곳에 있을 때만 적는다.
+   - `backlog`: 조사 결과의 "백로그로 보이는 파일"이나 규칙 문서에 보류한 작업을 적어 두는 파일이 있으면, 그 경로를 프로젝트 폴더 기준으로 적는다. 5단계 작업 방식의 백로그와 같은 파일이다.
+     이 키가 있어야 `/cross-review:backlog`로 판정 표의 `[보류] 백로그` 항목을 옮길 수 있다. 그런 파일이 없으면 백로그를 둘지 사용자에게 묻고, 둔다면 경로를 정해 적는다. 파일은 `/cross-review:backlog`가 처음 정리할 때 만든다.
    - 리뷰어 실행 설정(인자 · 시간 제한)은 적지 않는다. 기본값으로 동작한다.
 5. `context.md` 초안을 만든다. 형식은 `${CLAUDE_SKILL_DIR}/../../examples/context.example.md`를 따른다(스택, 구조, 지켜야 할 규칙, 작업 방식, 심각도 기준, 지적하지 않을 것).
    - 저장소에서 확인한 사실만 적는다. 스택은 빌드 파일에 적힌 버전으로 적는다.

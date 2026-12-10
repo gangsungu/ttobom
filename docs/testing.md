@@ -22,6 +22,7 @@ git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core.git 
 | `review.bats` | Codex 호출 인자(읽기 전용 샌드박스, 승인 정책), 실패 · 시간 초과, 결과 파일 이름, 프롬프트 조립, 세션 ID로 지난 판정 찾기(`--session`), docs scope 검사 |
 | `hooks.bats` | Stop · SessionStart hook의 알림, 같은 변경분 건너뛰기, 실패 재시도, 한 scope만 실패할 때 나머지 scope 점검, 시간 부족 미루기, 이 세션이 고친 파일만 고르기, 지난 판정 전달, `base: session`, worktree 설정 탐색, 오래된 상태 정리 |
 | `lib.bats` | `lib.sh`의 함수 |
+| `backlog.bats` | 백로그 정리(`backlog.sh`): `[보류] 백로그` 행 고르기, 정리한 범위 기록, 설정 · 세션 오류 |
 | `plugin.bats` | 스크립트 구문, hook 설정과 매니페스트, 버전 확인, 설정 조사 스크립트 |
 
 읽기 권한이 없는 새 파일을 다루는 테스트는 Windows와 root 계정에서 건너뛴다. 이 환경에서는 `chmod 000`으로 읽기를 막을 수 없다.
