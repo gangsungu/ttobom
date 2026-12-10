@@ -2,6 +2,9 @@
 
 Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 다른 모델로 교차 리뷰하는 `cross-review` 하나가 들어 있다. 리뷰어는 지금 Codex CLI를 쓴다.
 
+> **베타(0.x)다.** 지금까지는 만든 사람 혼자 Windows에서 써 왔고, 이제 주변 개발자 몇 명과 시험한다. 설정 키와 동작이 버전마다 바뀔 수 있다.
+> 설치하기 전에 [데이터 흐름](#데이터-흐름)과 [쓰기 전에 알아 둘 것](#쓰기-전에-알아-둘-것)을 읽는다. 설치는 [시작하기](#시작하기), 끄는 방법은 [끄기와 제거](#끄기와-제거), 문제 보고는 [문제 보고](#문제-보고)에 있다.
+
 ## 문제
 
 코드 품질을 유지하려고 Codex 플러그인을 설치해, Claude가 고친 코드를 다른 모델로 한 번 더 리뷰했다.
@@ -65,7 +68,7 @@ Stop hook으로 Codex 리뷰를 붙이는 플러그인은 이미 있다. OpenAI�
 | Codex 권한 | 읽기 전용으로 고정한다. 권한을 바꾸는 인자가 있으면 실행하지 않는다 | 읽기 전용 | 기본값이 샌드박스와 승인을 모두 끈다(`--dangerously-bypass-approvals-and-sandbox`) |
 | Codex 실패 | 사용자에게만 알리고 다음 Stop에서 한 번 더 시도한다 | 실패, 15분 초과, 형식에 맞지 않는 답 모두 Stop을 막는다 | 리뷰 파일이 없으면 한 번 더 실행하게 하고, 그래도 없으면 통과시킨다 |
 | 리뷰 종류 | 코드 · 설계 문서 · 계획서 · 문서(scope별) | 코드 변경 | diff · 프로젝트 구조 · Next.js · UX(브라우저 E2E)를 Codex multi-agent로 병렬 실행 |
-| 필요한 것 | bash 4, git, jq, sha1sum · sha256sum, Codex CLI | Node.js 18.18 이상, Codex CLI | jq, Codex CLI |
+| 필요한 것 | bash 4, git, jq, sha1sum · sha256sum, GNU timeout, Codex CLI | Node.js 18.18 이상, Codex CLI | jq, Codex CLI |
 
 가장 큰 차이는 지적을 곧바로 고치지 않는다는 점이다([설계 결정 2](#2-자동-수정-대신-판정과-사람의-승인을-거친다)).
 공식 플러그인은 리뷰 게이트 말고도 수동 리뷰(`/codex:review`, `/codex:adversarial-review`)와 작업 위임(`/codex:rescue`)을 제공한다. cross-review가 대신하는 것은 리뷰 게이트뿐이다. 두 플러그인을 함께 설치한다면 리뷰 게이트는 켜지 않는다. 기본값은 꺼져 있고, 켜 두면 응답 하나에 리뷰가 두 번 돈다.
@@ -136,15 +139,84 @@ hook은 세션을 시작한 폴더부터 상위 폴더로 올라가며 설정 �
 
 ## 시작하기
 
-bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`, 로그인한 Codex CLI가 있어야 한다. Windows에서는 Git Bash로 실행한다. 이 저장소는 비공개라서 GitHub에 접근할 git 인증도 필요하다.
+### 요구 사항
+
+- bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`, GNU coreutils의 `timeout`
+- 로그인까지 마친 Codex CLI
+- 이 저장소의 읽기 권한. 비공개 저장소라서 저장소 소유자에게 권한을 받고, 그 계정으로 GitHub에 접근할 git 인증을 해 둔다
+
+| OS | 상태 |
+|---|---|
+| Windows | Git Bash로 실행한다. 실제 Codex로 써 본 환경은 지금까지 이것뿐이다 |
+| Linux | CI 테스트(가짜 Codex)만 통과했다 |
+| macOS | CI 테스트(가짜 Codex)만 통과했다. 기본 bash(3.2)로는 동작하지 않고 `timeout`도 없으므로 `brew install bash coreutils`로 설치한다 |
+
+hook은 Claude Code 프로세스의 PATH에서 먼저 찾은 `bash`로 실행된다. bash 3.2로 실행되면 hook이 버전을 확인하지 않아 원인을 알기 어려운 오류로 끝난다.
+`timeout`은 아직 setup 조사와 hook의 도구 확인에 들어 있지 않다([점검 26](docs/audits/2026-12-07-repository.md)). 없으면 원인 안내 없이 Codex 리뷰가 실패로만 알려진다.
+macOS에서는 Claude Code 안에서 `! bash --version`과 `! timeout --version`을 입력해 bash가 4 이상인지, `timeout`이 GNU coreutils의 것인지 확인한다. bash가 3.2로 나오면 Homebrew의 bash가 PATH에서 `/bin/bash`보다 앞에 오게 한다.
+도구를 새로 설치했으면 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 연다. 이유는 [설치 문서](docs/install.md#요구-사항)에 있다.
+
+### 설치와 설정
 
 ```bash
 claude plugin marketplace add gangsungu/claude-kit
 claude plugin install cross-review@claude-kit
 ```
 
-Claude Code를 다시 시작한 뒤, 리뷰할 프로젝트에서 `/cross-review:setup`을 입력해 설정 파일을 만든다. 그다음부터는 Claude가 응답을 마칠 때마다 리뷰가 실행된다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
+Claude Code를 다시 시작한 뒤 `/cross-review:version`으로 설치한 버전을 확인한다.
+리뷰할 프로젝트에서 `/cross-review:setup`을 입력하면 Claude가 프로젝트를 조사해 설정 파일 초안을 보여 주고, 확인을 받은 뒤 파일을 만든다. 그다음부터는 Claude가 응답을 마칠 때마다 리뷰가 실행된다. 직접 실행하려면 `/cross-review:review [--scope code|design|plan|docs] [base-ref]`를 입력한다.
 보류한 지적 가운데 프로젝트에서 나중에 고칠 것은 Claude가 판정 표에 `[보류] 백로그`로 표시한다. 세션을 마칠 때 `/cross-review:backlog`를 입력하면 이 항목을 모아 보여 주고, 고른 것만 설정의 `backlog` 파일에 옮긴다.
+
+### 쓰기 전에 알아 둘 것
+
+- **응답이 끝난 뒤 기다린다.** 코드를 고친 응답이 끝나면 리뷰가 끝날 때까지 "교차 리뷰: 변경 확인 중…"이 뜬다. 보통 1~2분 걸리고, Codex가 응답하지 않으면 `codexTimeout`(기본 600초)까지 기다린다. 설정이 있는 프로젝트에서는 코드를 고치지 않은 응답에도 변경을 확인하느라 Windows에서 1~2초 걸린다([한계 32](docs/limitations.md#남은-한계)).
+- **사용량이 늘어난다.** Codex 리뷰는 각자의 Codex(OpenAI) 계정 사용량으로 실행된다. 지적이 있으면 Claude가 판정 표를 쓰느라 응답이 한 번 더 이어지므로 Claude 사용량도 늘어난다.
+- **코드가 OpenAI로 전송된다.** 이 세션이 고친 파일의 diff, `context.md`, Codex가 읽은 저장소 파일이 전송된다. 회사 코드에 쓰기 전에 사내 정책을 확인한다([데이터 흐름](#데이터-흐름)).
+- **편집 도구로 고친 파일만 리뷰한다.** Bash(`sed -i`, `git mv`, 코드 생성 스크립트)로 바꾼 파일은 빠진다([한계 4](docs/limitations.md#남은-한계)).
+- **공식 Codex 플러그인의 리뷰 게이트는 끈다.** 함께 켜 두면 응답 하나에 리뷰가 두 번 돈다.
+- **0.x 동안 설정 키와 동작이 바뀔 수 있다.** 예를 들어 `codexArgs` · `codexTimeout`은 리뷰어를 고를 수 있게 하면서 이름을 바꿀 예정이다([로드맵 6단계](docs/limitations.md#로드맵)).
+
+### 끄기와 제거
+
+한 프로젝트에서만 끄려면 적용되는 설정 파일(`.claude/cross-review/config.json`)을 지우거나 이름을 바꾼다. hook은 응답마다 설정 파일을 찾으므로 다음 응답부터 리뷰하지 않는다.
+설정 파일은 세션을 시작한 폴더부터 상위 폴더로 올라가며 찾고, worktree에서는 본 작업 트리의 설정도 찾는다. 어느 파일이 적용되는지는 `/cross-review:setup`의 조사 결과에 나온다.
+
+모든 프로젝트에서 잠시 끄거나 다시 켜려면 다음 명령을 쓰고 Claude Code를 다시 시작한다.
+
+```bash
+claude plugin disable cross-review@claude-kit
+claude plugin enable cross-review@claude-kit
+```
+
+제거하려면 다음 명령을 쓴다. 세션 상태를 담은 플러그인 데이터 폴더(`~/.claude/plugins/data/cross-review-claude-kit`)도 함께 지워진다.
+프로젝트에 만든 설정 폴더(`.claude/cross-review/`)와 결과 폴더(기본 `.claude/cross-reviews/`)는 남으므로, 필요 없으면 직접 지운다.
+
+```bash
+claude plugin uninstall cross-review@claude-kit
+claude plugin marketplace remove claude-kit
+```
+
+### 갱신과 변경 내용
+
+```bash
+claude plugin marketplace update claude-kit
+claude plugin update cross-review@claude-kit
+```
+
+갱신하면 GitHub main의 최신 버전을 받는다. Claude Code를 다시 시작한 뒤 `/cross-review:version`으로 버전을 확인한다.
+따로 정리한 변경 이력은 아직 없다. 버전마다 바뀐 내용은 [머지된 PR](https://github.com/gangsungu/claude-kit/pulls?q=is%3Apr+is%3Amerged)에서 확인한다.
+
+### 문제 보고
+
+문제나 의견은 [GitHub 이슈](https://github.com/gangsungu/claude-kit/issues)로 남긴다. 다음을 함께 적으면 원인을 찾기 쉽다.
+
+- `/cross-review:version`의 출력(버전과 설치 경로)
+- OS와 bash 버전(`bash --version`의 첫 줄)
+- 화면에 뜬 교차 리뷰 알림 문구
+- 리뷰가 실패했으면 결과 폴더(기본 `.claude/cross-reviews/YYYY-MM/DD/`)에서 결과 파일(`HHMMSS.md`)과 이름이 같은 `.err` 파일에 적힌 오류
+
+결과 폴더의 파일과 `context.md`에는 프로젝트 코드와 정보가 들어 있을 수 있다. 파일을 그대로 올리지 말고 필요한 부분만 옮겨 적는다. 회사 코드는 빼고 적는다.
+리뷰 품질에 대한 의견은 지적이 맞았는지, 틀렸다면 리뷰어가 무엇을 몰랐는지(프로젝트 규칙, 작업 진행 상태 등)를 적어 준다. [반박 분석](docs/audits/2026-12-07-rebuttal-analysis.md)과 같은 기준으로 모은다.
 
 ## 문서
 
