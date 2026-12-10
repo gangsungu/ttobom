@@ -19,7 +19,7 @@ git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core.git 
 |---|---|
 | `config.bats` | 설정 파일 검사. 깨진 JSON, 빈 파일, 형식이 틀린 키, awk가 읽지 못하는 금지 패턴 |
 | `diff.bats` | 리뷰할 변경분 고르기(새 파일, `--only`, 한글 · 공백 경로, 제외 규칙, scope), 여러 scope의 해시를 한 번에 구하기, git 오류 처리 |
-| `review.bats` | Codex 호출 인자(읽기 전용 샌드박스, 승인 정책), 실패 · 시간 초과, 결과 파일 이름, 프롬프트 조립, docs scope 검사 |
+| `review.bats` | Codex 호출 인자(읽기 전용 샌드박스, 승인 정책), 실패 · 시간 초과, 결과 파일 이름, 프롬프트 조립, 세션 ID로 지난 판정 찾기(`--session`), docs scope 검사 |
 | `hooks.bats` | Stop · SessionStart hook의 알림, 같은 변경분 건너뛰기, 실패 재시도, 한 scope만 실패할 때 나머지 scope 점검, 시간 부족 미루기, 이 세션이 고친 파일만 고르기, 지난 판정 전달, `base: session`, worktree 설정 탐색, 오래된 상태 정리 |
 | `lib.bats` | `lib.sh`의 함수 |
 | `plugin.bats` | 스크립트 구문, hook 설정과 매니페스트, 버전 확인, 설정 조사 스크립트 |

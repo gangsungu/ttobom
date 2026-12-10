@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 현재 저장소의 변경분을 scope별로 점검한다.
-# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [--verdicts <판정 파일>] [base-ref]
+# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [--verdicts <판정 파일> | --session <세션 ID>] [base-ref]
 #   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
 #   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
 #   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
@@ -15,6 +15,8 @@
 # --timeout      Codex 실행 한 번의 시간 제한(초). 생략하면 config의 codexTimeout(기본 600)을 쓴다.
 # --verdicts     이 세션에서 이미 판정한 지적(판정 표 행)을 담은 파일. 프롬프트와 diff 사이에 붙인다.
 #                prompt-<scope>.md로 프롬프트를 바꿔 쓴 프로젝트에도 붙인다. 해시에는 넣지 않는다.
+# --session      세션 기록에서 이 세션의 판정 표 행을 직접 뽑아 --verdicts처럼 붙인다. 리뷰 스킬이 쓴다.
+#                세션 기록을 찾지 못하면 stderr에 경고를 적고 지난 판정 없이 리뷰한다. --verdicts와 함께 쓸 수 없다.
 # base-ref      생략하면 HEAD다. 첫 커밋 전 저장소에서는 빈 트리와 비교해 스테이징한 파일도 리뷰한다.
 # 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
 # 설정 파일, 기준 커밋, git 명령에 문제가 있으면 위 출력 없이 stderr 첫 줄에 이유를 적고 2로 끝난다.
@@ -26,6 +28,8 @@ ONLY=""
 CONFIG=""
 TIMEOUT=""
 VERDICTS=""
+SESSION_ID=""
+SESSION_SET=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --fingerprint) MODE=fingerprint; shift ;;
@@ -35,9 +39,15 @@ while [ $# -gt 0 ]; do
         --config) CONFIG="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --verdicts) VERDICTS="$2"; shift 2 ;;
+        # 스킬이 세션 ID를 치환하지 못해 빈 값을 넘긴 경우도 경고하도록, 옵션을 받았는지 따로 기록한다.
+        --session) SESSION_ID="$2"; SESSION_SET=1; shift 2 ;;
         *) break ;;
     esac
 done
+if [ -n "$VERDICTS" ] && [ "$SESSION_SET" = 1 ]; then
+    echo "--verdicts와 --session은 함께 쓸 수 없다" >&2
+    exit 2
+fi
 BASE="${1:-HEAD}"
 IFS=, read -ra SCOPES <<< "$SCOPE"
 [ ${#SCOPES[@]} -gt 0 ] || SCOPES=("")
@@ -116,9 +126,21 @@ build_prompt() {
     done < "$PROMPT_DIR/$SCOPE.md"
 }
 
-# 이 세션에서 이미 판정한 지적을 붙인다. 판정 파일이 없거나 비었으면 아무것도 출력하지 않는다.
+# 이 세션에서 이미 판정한 지적을 붙인다. Stop hook은 판정 파일(--verdicts)을 넘기고,
+# 리뷰 스킬은 세션 ID(--session)를 넘겨 여기서 세션 기록을 읽는다. 붙일 행이 없으면 아무것도 출력하지 않는다.
+# 세션 기록을 찾지 못해도 리뷰는 한다. 이미 반박한 지적이 다시 나올 수 있으므로 stderr로 알린다.
 prior_verdicts_section() {
-    [ -n "$VERDICTS" ] && [ -s "$VERDICTS" ] || return 0
+    local rows="" transcript
+    if [ -n "$VERDICTS" ]; then
+        rows="$(cat "$VERDICTS")"
+    elif [ "$SESSION_SET" = 1 ]; then
+        if transcript="$(session_transcript "$SESSION_ID")"; then
+            rows="$(prior_verdicts "$transcript")"
+        else
+            printf '경고: 지난 판정 없이 리뷰한다. 세션 기록을 찾지 못했다(세션 ID: %s)\n' "${SESSION_ID:-비어 있음}" >&2
+        fi
+    fi
+    [ -n "$rows" ] || return 0
     cat <<'EOF'
 
 ## 이 세션에서 이미 판정한 지적
@@ -129,7 +151,7 @@ prior_verdicts_section() {
 - 이 표에 없는 문제는 평소대로 리뷰한다.
 
 EOF
-    cat "$VERDICTS"
+    printf '%s\n' "$rows"
 }
 
 if [ "$MODE" = prompt ]; then
