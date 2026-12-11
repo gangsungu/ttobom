@@ -399,6 +399,14 @@ reserve_out
 cp "$DIFF" "$STEM.diff"
 ERR="$STEM.err"
 
+# 도구가 없으면 실행 오류("command not found"나 Windows timeout.exe의 구문 오류)만 남아 원인을 알기 어렵다.
+MISSING="$(missing_cmds codex timeout)"
+if [ -n "$MISSING" ]; then
+    printf '필요한 도구가 PATH에 없어 실행하지 않았다(%s). %s\n' "$MISSING" "$RESTART_HINT" > "$ERR"
+    echo "FAILED $OUT"
+    exit 0
+fi
+
 mapfile -t CODEX_ARGS < <(cfg_list '.codexArgs')
 [ -n "$TIMEOUT" ] || TIMEOUT="$(cfg_value '.codexTimeout' 600)"
 # 리뷰어는 읽기 전용 샌드박스에서만 실행한다. -s를 앞에 고정하면 codexArgs의 -c sandbox_mode는 무시된다.

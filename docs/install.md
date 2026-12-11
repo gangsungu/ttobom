@@ -5,7 +5,9 @@
 ## 요구 사항
 
 - Claude Code(플러그인과 hook을 지원하는 버전)
-- bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`. Windows에서는 Git Bash로 실행한다.
+- bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`, coreutils의 `timeout`. Windows에서는 Git Bash로 실행한다.
+  Codex 리뷰 시간을 제한하는 `timeout`은 Git for Windows와 대부분의 Linux에 들어 있고, macOS에서는 `brew install coreutils`로 설치한다.
+  Windows에는 이름만 같은 `C:\Windows\System32\timeout.exe`도 있다. PATH에서 `System32`가 Git for Windows의 `usr\bin`보다 앞에 있으면 이 명령이 먼저 잡혀, setup 조사와 hook이 `timeout`을 쓸 수 없다고 알린다. 그때는 `usr\bin`을 `System32`보다 앞으로 옮긴다.
 - 로그인까지 마친 Codex CLI
 
 hook은 Claude Code 프로세스의 PATH로 실행된다. 이미 떠 있는 프로세스는 바뀐 PATH를 물려받지 못하므로, 도구를 새로 설치했으면 Claude Code를 다시 시작해야 hook이 그 도구를 찾는다.

@@ -13,7 +13,7 @@ INPUT="$(cat)"
 PROJECT="$(project_dir "$INPUT")"
 CONFIG="$(find_config "$PROJECT")" || exit 0
 MSGS=()
-MISSING="$(missing_cmds jq sha1sum sha256sum codex)"
+MISSING="$(missing_cmds jq sha1sum sha256sum codex timeout)"
 [ -z "$MISSING" ] || MSGS+=("교차 리뷰: 필요한 도구가 PATH에 없다($MISSING). $RESTART_HINT")
 # 깨진 설정을 기본값으로 읽지 않는다. jq가 없으면 검사할 수 없지만 위에서 이미 알린다.
 CONFIG_OK=0

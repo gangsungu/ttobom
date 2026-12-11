@@ -31,7 +31,7 @@ TRANSCRIPT="${TRANSCRIPT%$'\r'}"
 # 결과를 분류하느라 이어진 턴이면 다시 점검하지 않는다(무한 반복 방지).
 [ "$ACTIVE" = "true" ] && exit 0
 # 설정은 있는데 jq가 없으면 세션 기록을 읽지 못해 고친 파일이 없는 것처럼 아무 메시지 없이 끝났다. 끝내기 전에 알린다.
-# codex는 리뷰를 실행하기 직전에 확인한다. docs scope는 codex를 쓰지 않는다.
+# codex와 timeout은 리뷰를 실행하기 직전에 확인한다. docs scope는 둘 다 쓰지 않는다.
 MISSING="$(missing_cmds jq sha1sum sha256sum)"
 if [ -n "$MISSING" ]; then
     system_message_raw "교차 리뷰: 필요한 도구가 PATH에 없어 실행하지 않았다($MISSING). $RESTART_HINT"
@@ -76,6 +76,9 @@ done < <(jq -r '"scope\t\((.stopScopes // [])[])", "base\t\(.base // "")"' "$CON
 [ -n "$BASE_MODE" ] || BASE_MODE=head
 # Codex로 리뷰할 때만 읽는다(바뀐 것이 없으면 jq를 띄우지 않는다).
 CODEX_TIMEOUT=""
+# Codex 리뷰에 쓰는 도구 중 없는 것. timeout은 실행해 봐야 알 수 있어서, 리뷰할 scope가 처음 나올 때 한 번만 확인한다.
+REVIEW_MISSING=""
+REVIEW_TOOLS_CHECKED=0
 # scope별 해시. 저장소마다 비우고 다시 채운다.
 declare -A FP=()
 # hooks.json의 timeout(1800초)에 걸리면 이미 끝난 결과도 전달하지 못한다.
@@ -163,9 +166,13 @@ while IFS= read -r root; do
         fi
         args=()
         if [ "$scope" != docs ]; then
-            if ! command -v codex >/dev/null 2>&1; then
-                # 해시를 기록하지 않았으므로 codex를 설치한 뒤 다음 Stop에서 이 변경분을 리뷰한다.
-                FAILS+=("$label $scope: codex를 PATH에서 찾지 못해 리뷰하지 않았다. $RESTART_HINT")
+            if [ "$REVIEW_TOOLS_CHECKED" = 0 ]; then
+                REVIEW_MISSING="$(missing_cmds codex timeout)"
+                REVIEW_TOOLS_CHECKED=1
+            fi
+            if [ -n "$REVIEW_MISSING" ]; then
+                # 해시를 기록하지 않았으므로 도구를 설치한 뒤 다음 Stop에서 이 변경분을 리뷰한다.
+                FAILS+=("$label $scope: 필요한 도구가 PATH에 없어 리뷰하지 않았다($REVIEW_MISSING). $RESTART_HINT")
                 continue
             fi
             left=$((BUDGET - SECONDS))

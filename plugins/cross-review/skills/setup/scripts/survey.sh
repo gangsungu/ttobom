@@ -167,7 +167,14 @@ find "$PROJECT" -maxdepth 4 \( -name node_modules -o -name .git -o -name dist -o
 # 여기서 찾지 못한 도구는 hook에서도 찾지 못하므로, 설정하기 전에 알린다.
 echo
 echo "## 필요한 도구"
-for c in jq sha1sum sha256sum codex; do
-    if p="$(command -v "$c" 2>/dev/null)"; then echo "  $c: $p"; else echo "  $c: 없음(PATH에서 찾지 못했다)"; fi
+for c in jq sha1sum sha256sum codex timeout; do
+    if ! p="$(command -v "$c" 2>/dev/null)"; then
+        echo "  $c: 없음(PATH에서 찾지 못했다)"
+    elif [ "$c" = timeout ] && ! timeout_works; then
+        # Windows의 System32\timeout.exe처럼 이름만 같은 명령이 먼저 잡힌 경우다.
+        echo "  $c: $p(coreutils의 timeout이 아니어서 쓸 수 없다)"
+    else
+        echo "  $c: $p"
+    fi
 done
 exit 0

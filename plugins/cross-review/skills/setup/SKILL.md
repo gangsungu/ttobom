@@ -48,7 +48,9 @@ allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scripts/survey.sh *) Read Glob Grep
 8. 다음을 보고한다.
    - 만든 파일의 경로
    - 조사 결과의 "필요한 도구"에 없는 도구가 있으면, 그 도구를 설치해야 리뷰가 실행된다는 점(codex는 로그인까지).
-     설치한 뒤에는 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 열어야 hook이 그 도구를 찾는다는 점
+     timeout이 "쓸 수 없다"로 나오면 이름만 같은 다른 명령이 먼저 잡힌 것이다. Windows에서는 Git for Windows의 `usr\bin`이
+     PATH에서 `C:\Windows\System32`보다 앞에 와야 한다는 점.
+     설치하거나 PATH를 고친 뒤에는 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 열어야 hook이 그 도구를 찾는다는 점
    - Stop hook은 실행될 때마다 설정을 읽으므로 이번 응답이 끝날 때부터 리뷰가 실행되고, 이 세션에서 이미 고친 파일도 리뷰 대상이라는 점
    - `base`가 `session`이면 세션 시작 커밋은 다음 세션부터 기록되므로, 이번 세션에서는 커밋하지 않은 변경만 리뷰한다는 점
    - 직접 리뷰하려면 `/cross-review:review`를 입력하면 된다는 점

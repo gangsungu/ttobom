@@ -1,5 +1,5 @@
 # 교차 리뷰 테스트가 함께 쓰는 함수. 각 .bats 파일의 setup에서 load helpers로 불러 common_setup을 부른다.
-# 테스트는 Codex를 호출하지 않는다. codex · git · date · awk가 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
+# 테스트는 Codex를 호출하지 않는다. codex · git · date · awk · timeout이 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
 
 bats_require_minimum_version 1.5.0
 
@@ -39,7 +39,7 @@ common_setup() {
     PATH="$FAKE_BIN:$PATH"
 }
 
-# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date | awk
+# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date | awk | timeout
 use_fake() {
     cp "$BATS_TEST_DIRNAME/fakes/$1" "$FAKE_BIN/$1"
     chmod +x "$FAKE_BIN/$1"
