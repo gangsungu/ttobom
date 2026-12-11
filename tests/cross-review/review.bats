@@ -49,6 +49,22 @@ result_path() {
     [[ "${lines[${#lines[@]}-1]}" == "FAILED "*.md ]]
 }
 
+@test "codex나 timeout을 쓸 수 없으면 codex를 실행하지 않고 FAILED와 이유를 낸다" {
+    local out
+    use_fake timeout
+    run -0 review
+    [[ "${lines[${#lines[@]}-1]}" == "FAILED "*.md ]]
+    out="$(result_path)"
+    grep -q '^필요한 도구가 PATH에 없어 실행하지 않았다(coreutils의 timeout)\. ' "${out%.md}.err"
+    [ "$(codex_calls)" -eq 0 ]
+
+    rm "$FAKE_BIN/timeout"
+    hide_cmd codex
+    run -0 review
+    out="$(result_path)"
+    grep -q '^필요한 도구가 PATH에 없어 실행하지 않았다(codex)\. ' "${out%.md}.err"
+}
+
 @test "시간 제한을 넘기면 codex를 중단하고 FAILED를 낸다" {
     export FAKE_CODEX=sleep
     SECONDS=0

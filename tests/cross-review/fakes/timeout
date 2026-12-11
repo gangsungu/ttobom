@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# 테스트용 timeout. Windows의 C:\Windows\System32\timeout.exe처럼 이름만 같은 다른 명령을 흉내 낸다.
+# 그 명령은 "timeout <초> <명령>"을 받지 못하고 구문 오류로 바로 끝난다.
+echo "ERROR: Invalid syntax. Default option is not allowed more than '1' time(s)." >&2
+exit 1

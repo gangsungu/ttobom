@@ -113,12 +113,37 @@ code_state() {
 @test "codex가 PATH에 없으면 알리고, 설치한 뒤 다음 Stop에서 리뷰한다" {
     hide_cmd codex
     run -0 --separate-stderr hook stop-hook
-    [[ "$(message)" == *"- repo code: codex를 PATH에서 찾지 못해 리뷰하지 않았다. 설치한 뒤 "* ]]
+    [[ "$(message)" == *"- repo code: 필요한 도구가 PATH에 없어 리뷰하지 않았다(codex). 설치한 뒤 "* ]]
     [ -z "$(code_state)" ]
 
     use_fake codex
     run -0 --separate-stderr hook stop-hook
     [ "$(field .decision)" = block ]
+}
+
+@test "timeout을 쓸 수 없으면 리뷰하지 않고 알리고, 고친 뒤 다음 Stop에서 리뷰한다" {
+    # Windows의 System32\timeout.exe처럼 이름만 같은 명령이 PATH에서 먼저 잡힌 경우
+    use_fake timeout
+    run -0 --separate-stderr hook session-start
+    [[ "$(message)" == "교차 리뷰: 필요한 도구가 PATH에 없다(coreutils의 timeout). 설치한 뒤 "* ]]
+    run -0 --separate-stderr hook stop-hook
+    [[ "$(message)" == *"- repo code: 필요한 도구가 PATH에 없어 리뷰하지 않았다(coreutils의 timeout). 설치한 뒤 "* ]]
+    [ -z "$(code_state)" ]
+    [ "$(codex_calls)" -eq 0 ]
+
+    rm "$FAKE_BIN/timeout"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(field .decision)" = block ]
+}
+
+@test "docs scope만 리뷰할 때는 timeout과 codex가 없어도 검사한다" {
+    set_config '{"stopScopes": ["docs"]}'
+    printf 'note\n' > "$REPO/README.md"
+    write_transcript "$(top "$REPO")/README.md"
+    use_fake timeout
+    hide_cmd codex
+    run -0 --separate-stderr hook stop-hook
+    [ "$(message)" = "교차 리뷰: 지적 없음(repo docs)" ]
 }
 
 @test "남은 시간이 부족하면 다음 Stop으로 미룬다" {

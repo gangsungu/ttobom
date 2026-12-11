@@ -152,7 +152,7 @@ hook은 세션을 시작한 폴더부터 상위 폴더로 올라가며 설정 �
 | macOS | CI 테스트(가짜 Codex)만 통과했다. 기본 bash(3.2)로는 동작하지 않고 `timeout`도 없으므로 `brew install bash coreutils`로 설치한다 |
 
 hook은 Claude Code 프로세스의 PATH에서 먼저 찾은 `bash`로 실행된다. bash 3.2로 실행되면 hook이 버전을 확인하지 않아 원인을 알기 어려운 오류로 끝난다.
-`timeout`은 아직 setup 조사와 hook의 도구 확인에 들어 있지 않다([점검 26](docs/audits/2026-12-07-repository.md)). 없으면 원인 안내 없이 Codex 리뷰가 실패로만 알려진다.
+`timeout`은 setup 조사와 hook이 직접 실행해 보고 확인한다. Windows의 `C:\Windows\System32\timeout.exe`처럼 이름만 같은 명령이 PATH에서 먼저 잡혀도 없는 것으로 알린다.
 macOS에서는 Claude Code 안에서 `! bash --version`과 `! timeout --version`을 입력해 bash가 4 이상인지, `timeout`이 GNU coreutils의 것인지 확인한다. bash가 3.2로 나오면 Homebrew의 bash가 PATH에서 `/bin/bash`보다 앞에 오게 한다.
 도구를 새로 설치했으면 Claude Code를 띄운 터미널 앱을 완전히 닫았다 다시 연다. 이유는 [설치 문서](docs/install.md#요구-사항)에 있다.
 

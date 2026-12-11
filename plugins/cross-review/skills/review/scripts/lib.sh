@@ -17,12 +17,24 @@ to_mixed() {
 }
 
 # 인자로 받은 명령 가운데 PATH에서 찾지 못한 것을 "jq · codex"처럼 한 줄로 출력한다. 모두 있으면 출력하지 않는다.
+# timeout은 PATH에 있는지가 아니라 쓸 수 있는지를 본다(timeout_works). 확인할 때 프로그램을 띄우므로 응답마다 부르는 곳에는 넣지 않는다.
 missing_cmds() {
     local c out=""
     for c in "$@"; do
-        command -v "$c" >/dev/null 2>&1 || out="${out:+$out · }$c"
+        if [ "$c" = timeout ]; then
+            timeout_works || out="${out:+$out · }coreutils의 timeout"
+        else
+            command -v "$c" >/dev/null 2>&1 || out="${out:+$out · }$c"
+        fi
     done
     [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# review.sh처럼 "timeout <초> <명령>"으로 실행할 수 있는지 확인한다.
+# Windows의 C:\Windows\System32\timeout.exe는 기다리기만 하는 다른 명령이다. PATH에서 Git Bash의 timeout보다
+# 앞에 있으면 command -v는 성공하지만, 이렇게 부르면 구문 오류로 바로 끝난다. 그래서 --version 대신 직접 실행해 본다.
+timeout_works() {
+    timeout 5 true < /dev/null > /dev/null 2>&1
 }
 
 # systemMessage JSON을 jq 없이 출력한다. jq가 없다고 알릴 때도 써야 하므로 직접 이스케이프한다.

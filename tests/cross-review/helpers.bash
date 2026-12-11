@@ -1,5 +1,5 @@
 # 교차 리뷰 테스트가 함께 쓰는 함수. 각 .bats 파일의 setup에서 load helpers로 불러 common_setup을 부른다.
-# 테스트는 Codex를 호출하지 않는다. codex · git · date · awk가 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
+# 테스트는 Codex를 호출하지 않는다. codex · git · date · awk · timeout이 필요한 테스트는 fakes/의 가짜 명령을 PATH 앞에 둔다.
 
 bats_require_minimum_version 1.5.0
 
@@ -39,7 +39,7 @@ common_setup() {
     PATH="$FAKE_BIN:$PATH"
 }
 
-# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date | awk
+# fakes/의 가짜 명령을 PATH 앞에 둔다. 인자: codex | git | date | awk | timeout
 use_fake() {
     cp "$BATS_TEST_DIRNAME/fakes/$1" "$FAKE_BIN/$1"
     chmod +x "$FAKE_BIN/$1"
@@ -53,6 +53,8 @@ codex_calls() {
 # 명령을 PATH에서 숨긴다. 그 명령이 있는 폴더를 PATH에서 빼고, 같은 폴더에 있던 기본 명령은
 # 원래 경로로 넘기는 스크립트를 FAKE_BIN에 둔다. Linux에서는 jq와 기본 명령이 모두 /usr/bin에 있다.
 # rm · chmod도 그 폴더에 있을 수 있으므로 PATH는 마지막에 바꾼다.
+# true는 bash 내장 명령이지만 timeout이 실행하는 것은 PATH의 true다(lib.sh의 timeout_works). 그래서 경로는
+# 내장 명령을 건너뛰는 type -P로 찾는다.
 hide_cmd() {
     local cmd="$1" c p d new="" gone=":" dirs=()
     rm -f "$FAKE_BIN/$cmd"
@@ -65,9 +67,9 @@ hide_cmd() {
         new="${new:+$new:}$d"
     done
     for c in bash cat tr dirname basename cygpath git jq awk sed grep sort cut head tail wc \
-             mktemp find touch rm mkdir cp mv ls date env sha1sum sha256sum timeout sleep; do
+             mktemp find touch rm mkdir cp mv ls date env sha1sum sha256sum timeout sleep true; do
         [ "$c" = "$cmd" ] && continue
-        p="$(command -v "$c" 2>/dev/null)" || continue
+        p="$(type -P "$c")" || continue
         [[ "$p" == /* && "$gone" == *":${p%/*}:"* ]] || continue
         printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" > "$FAKE_BIN/$c"
         chmod +x "$FAKE_BIN/$c"

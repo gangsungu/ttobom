@@ -26,6 +26,16 @@ tool_line() {
     [ -z "$output" ]
 }
 
+@test "missing_cmds는 timeout을 실행해 보고, 이름만 같은 다른 명령이면 없는 것으로 낸다" {
+    run -0 missing_cmds timeout
+    [ -z "$output" ]
+    # Windows의 System32\timeout.exe처럼 PATH에서 먼저 잡혀도 "timeout <초> <명령>"으로 쓸 수 없는 경우
+    use_fake timeout
+    command -v timeout
+    run -0 missing_cmds jq timeout no-such-cmd
+    [ "$output" = "coreutils의 timeout · no-such-cmd" ]
+}
+
 @test "edited_paths는 편집 도구로 고친 파일만, 서브에이전트 기록까지 읽는다" {
     local t="$BATS_TEST_TMPDIR/session.jsonl"
     mkdir -p "$BATS_TEST_TMPDIR/session/subagents"
