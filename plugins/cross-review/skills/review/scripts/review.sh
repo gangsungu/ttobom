@@ -4,7 +4,7 @@
 #   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
 #   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
 #   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
-#   docs   그 밖의 문서는 Codex를 호출하지 않고 금지 항목(forbidden · 이메일)만 grep한다.
+#   docs   그 밖의 문서는 Codex를 호출하지 않고 설정의 금지 패턴(forbidden)에 걸리는 줄만 찾는다.
 #          문서는 판단 근거가 저장소 밖에 있는 경우가 많아 열린 리뷰의 효과가 낮다.
 # --fingerprint  점검하지 않고 변경분 해시만 출력한다. Stop hook이 같은 변경분을 다시 점검하지 않으려고 쓴다.
 #                --scope에 code,design,docs처럼 여러 scope를 주면 scope마다 "<scope> <해시|EMPTY_DIFF>"를 한 줄씩 낸다.
@@ -356,30 +356,16 @@ reserve_out() {
 }
 
 if [ "$SCOPE" = docs ]; then
-    # 추가된 줄에서 config의 forbidden 패턴과, 예시가 아닌 이메일 주소를 찾는다.
-    # 읽지 못하면 금지 패턴이 비고 이메일 검사가 꺼진 채 CLEAN을 내게 되므로 검사하지 않고 끝낸다.
+    # 추가된 줄 가운데 config의 forbidden 패턴에 걸리는 줄을 찾는다. 설정에 적지 않은 것은 찾지 않는다.
+    # 읽지 못하면 금지 패턴이 빈 채 CLEAN을 내게 되므로 검사하지 않고 끝낸다.
     jq -r '(.forbidden // [])[] | "\(.label)\t\(.pattern)"' "$CONFIG" | tr -d '\r' > "$PAT" \
         || { echo "설정 파일의 forbidden을 읽지 못했다: $CONFIG" >&2; exit 2; }
-    EMAIL="$(jq -r 'if .emailCheck == false then 0 else 1 end' "$CONFIG" | tr -d '\r')"
-    case "$EMAIL" in
-        0|1) ;;
-        *) echo "설정 파일의 emailCheck를 읽지 못했다: $CONFIG" >&2; exit 2 ;;
-    esac
-    # 이메일은 주소마다 예시인지 본다. 줄 단위로 보면 같은 줄의 예시 주소가 실제 주소를 가린다.
-    # 예시는 example.으로 시작하는 도메인과 a@b.com처럼 한 글자 도메인이다.
-    HITS="$(awk -F'\t' -v email="$EMAIL" '
+    HITS="$(awk -F'\t' '
         FILENAME == ARGV[1] { if ($2 != "") { n++; lab[n] = $1; pat[n] = $2 }; next }
         /^\+\+\+ / { file = substr($0, 7); next }
         /^\+/ {
             line = substr($0, 2)
             for (i = 1; i <= n; i++) if (line ~ pat[i]) { print file ": [" lab[i] "] " line; next }
-            if (email != 1) next
-            rest = line
-            while (match(rest, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z][A-Za-z]+/)) {
-                addr = substr(rest, RSTART, RLENGTH)
-                rest = substr(rest, RSTART + RLENGTH)
-                if (addr !~ /@example\./ && addr !~ /@[a-z]\.com$/) { print file ": [email] " line; next }
-            }
         }' "$PAT" "$DIFF" 2> "$CHECK_ERR")" || {
         # awk는 읽지 못하는 pattern을 만나면 그 자리에서 멈춰 나머지 검사도 하지 않는다.
         # 결과가 비었다고 CLEAN을 내면 걸러야 할 줄이 그대로 지나가므로 실패로 끝낸다.

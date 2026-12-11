@@ -28,7 +28,6 @@ hook과 `/cross-review:review`는 실행할 때마다 설정 파일을 먼저 �
 | `exclude` | `[]` | 모든 scope의 diff에서 제외할 pathspec |
 | `paths.design` · `paths.plan` | `["docs/design"]` · `["docs/plan"]` | 설계 문서와 계획서 경로. 배열로 적는다 |
 | `forbidden` | `[]` | `docs` scope에서 찾을 금지 패턴. `label`과 `pattern`(awk 정규식)을 적는다 |
-| `emailCheck` | `true` | `docs` scope에서 예시가 아닌 이메일 주소를 찾는다. 주소마다 따로 보고, `example.`로 시작하는 도메인과 `a@b.com`처럼 한 글자 도메인만 예시로 본다 |
 | `codexArgs` | `[]` | `codex exec`에 넘길 인자. 예시 파일은 추론 강도를 높이는 값을 넣었다. 샌드박스를 바꾸는 인자(`-s` · `--sandbox` · `--full-auto` · `--approve-for-me` 등)나 승인 정책을 바꾸는 인자(`-c approval_policy=…`)가 있으면 리뷰를 실행하지 않고 실패로 알린다 |
 | `codexTimeout` | `600` | Codex 실행 한 번의 시간 제한(초). Stop hook은 hook 제한 시간(1800초) 안에 끝나도록 남은 시간에 맞춰 이 값을 더 줄인다 |
 

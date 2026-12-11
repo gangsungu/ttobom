@@ -113,14 +113,13 @@ else .[0] | if type != "object" then "- 최상위 값이 객체가 아니다(지
         type == "array" and all(.[]; type == "object" and (.label | type) == "string"
                                     and (.pattern | type) == "string" and (.pattern | length) > 0);
         "label과 pattern(비어 있지 않은 문자열)을 가진 객체의 배열이어야 한다"),
-    bad("emailCheck"; .emailCheck; type == "boolean"; "true나 false여야 한다"),
     bad("codexArgs"; .codexArgs; strs; "문자열 배열이어야 한다"),
     bad("codexTimeout"; .codexTimeout; type == "number" and . >= 1 and . == floor; "1 이상의 정수(초)여야 한다")
 end end'
 
 # 설정 파일을 검사한다. 문제가 있으면 stderr에 적고 1을 반환한다. 설정 값을 읽기 전에 부른다.
 # 깨진 설정을 기본값으로 읽고 넘어가면 exclude가 비어 제외하려던 파일이 리뷰 대상에 들어가고,
-# docs scope는 금지 패턴과 이메일 검사가 꺼진 채 CLEAN을 낸다.
+# docs scope는 금지 패턴이 빈 채 CLEAN을 낸다.
 check_config() {
     local out rc
     # 형식이 맞으면 forbidden의 pattern을 줄마다 "P:"를 붙여 함께 꺼낸다. hook이 응답마다 부르므로 jq를 한 번만 띄운다.
@@ -143,7 +142,7 @@ check_config() {
 }
 
 # check_config가 꺼낸 pattern("P:<pattern>" 줄)을 awk 정규식으로 읽어 보고, 읽지 못한 것을 check_config의 형식으로 출력한다.
-# docs scope는 모든 pattern과 이메일 검사를 awk 한 번으로 돌린다. 읽지 못하는 pattern이 하나라도 있으면
+# docs scope는 모든 pattern을 awk 한 번으로 검사한다. 읽지 못하는 pattern이 하나라도 있으면
 # awk가 그 자리에서 멈춰 나머지 검사도 하지 않는다.
 bad_patterns() {
     local pats="" p bad=()
