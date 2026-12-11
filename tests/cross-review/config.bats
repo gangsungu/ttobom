@@ -20,6 +20,7 @@ has_line() {
     for c in '{}' \
         '{"base": null, "exclude": null, "paths": {"design": null}}' \
         '{"unknownKey": 1}' \
+        '{"emailCheck": true}' \
         $'{\r\n  "base": "session"\r\n}\r\n' \
         $'\xef\xbb\xbf{"base": "head"}'; do
         printf '%s' "$c" > "$CONFIG"
@@ -59,7 +60,6 @@ has_line() {
   "exclude": "dist",
   "paths": {"design": "docs/design", "plan": [1]},
   "forbidden": [{"label": "키"}],
-  "emailCheck": "no",
   "codexArgs": "-m o3",
   "codexTimeout": 0.5
 }
@@ -75,10 +75,9 @@ EOF
     has_line '- paths.design: 문자열 배열이어야 한다(지금 값: "docs/design")'
     has_line '- paths.plan: 문자열 배열이어야 한다(지금 값: [1])'
     has_line '- forbidden: label과 pattern(비어 있지 않은 문자열)을 가진 객체의 배열이어야 한다(지금 값: [{"label":"키"}])'
-    has_line '- emailCheck: true나 false여야 한다(지금 값: "no")'
     has_line '- codexArgs: 문자열 배열이어야 한다(지금 값: "-m o3")'
     has_line '- codexTimeout: 1 이상의 정수(초)여야 한다(지금 값: 0.5)'
-    [ "${#stderr_lines[@]}" -eq 13 ]
+    [ "${#stderr_lines[@]}" -eq 12 ]
 }
 
 @test "codexTimeout은 1 이상의 정수만 받는다" {
@@ -92,8 +91,8 @@ EOF
 }
 
 @test "설정이 깨졌으면 docs scope도 CLEAN을 내지 않는다" {
-    printf 'mail employee@company.org\n' > "$REPO/note.md"
-    printf '{"emailCheck": false' > "$CONFIG"
+    printf '키 AKIAABCDEFGHIJKLMNOP\n' > "$REPO/note.md"
+    printf '{"forbidden": [{"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"}]' > "$CONFIG"
     run -2 --separate-stderr review --scope docs
     [ -z "$output" ]
 }

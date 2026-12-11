@@ -183,30 +183,22 @@ make_session() {
     [ "$(codex_calls)" -eq 0 ]
 }
 
-@test "docs scope는 Codex 없이 추가된 줄에서 금지 패턴과 실제 이메일 주소를 찾는다" {
+@test "docs scope는 Codex 없이 추가된 줄에서 설정의 금지 패턴만 찾는다" {
     set_config '{"forbidden": [{"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"}]}'
-    printf '키 AKIAABCDEFGHIJKLMNOP\n연락처 employee@company.org\n예시 user@example.com\n' > "$REPO/guide.md"
+    # 설정에 적지 않은 것(이메일 주소 등)은 찾지 않는다.
+    printf '키 AKIAABCDEFGHIJKLMNOP\n연락처 employee@company.org\n' > "$REPO/guide.md"
     run -0 review --scope docs
-    [ "$(cat "$(result_path)")" = "$(printf 'guide.md: [AWS 키] 키 AKIAABCDEFGHIJKLMNOP\nguide.md: [email] 연락처 employee@company.org')" ]
+    [ "$(cat "$(result_path)")" = "guide.md: [AWS 키] 키 AKIAABCDEFGHIJKLMNOP" ]
     [ "$(codex_calls)" -eq 0 ]
 }
 
-@test "docs scope는 걸린 것이 없거나 emailCheck가 false면 CLEAN을 낸다" {
-    printf '예시 user@example.com\n' > "$REPO/guide.md"
+@test "docs scope는 금지 패턴에 걸린 줄이 없으면 CLEAN을 낸다" {
+    printf '연락처 employee@company.org\n' > "$REPO/guide.md"
     run -0 review --scope docs
     [ "$output" = CLEAN ]
-    set_config '{"emailCheck": false}'
-    printf '연락처 employee@company.org\n' >> "$REPO/guide.md"
+    set_config '{"forbidden": [{"label": "AWS 키", "pattern": "AKIA[0-9A-Z]+"}]}'
     run -0 review --scope docs
     [ "$output" = CLEAN ]
-}
-
-@test "docs scope는 예시 주소와 같은 줄에 있는 실제 주소도 찾는다(보완 사항 22)" {
-    printf '%s\n' '예시 user@example.com, 실제 employee@company.org' '형식 a@b.com 또는 boss@company.org' \
-        '사내 x@b.company.org' '예시만 user@example.com, a@b.com, x@example.co.kr' > "$REPO/guide.md"
-    run -0 review --scope docs
-    [ "$(cat "$(result_path)")" = "$(printf '%s\n' 'guide.md: [email] 예시 user@example.com, 실제 employee@company.org' \
-        'guide.md: [email] 형식 a@b.com 또는 boss@company.org' 'guide.md: [email] 사내 x@b.company.org')" ]
 }
 
 @test "docs scope는 금지 항목 검사가 중간에 멈추면 CLEAN을 내지 않는다(보완 사항 21)" {

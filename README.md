@@ -49,7 +49,7 @@ flowchart TD
 | `code` | 코드(`*.md` · `docs/` 제외) | Codex가 리뷰한다 |
 | `design` | `paths.design` | Codex가 설계 문서의 서술을 코드와 대조한다 |
 | `plan` | `paths.plan` | Codex가 계획서를 코드 · 설계 문서 · git 이력과 대조한다. 수동으로만 실행한다 |
-| `docs` | 그 밖의 문서 | 금지 패턴과 이메일 주소를 grep한다. Codex를 호출하지 않는다 |
+| `docs` | 그 밖의 문서 | 설정의 금지 패턴(`forbidden`)을 grep한다. Codex를 호출하지 않는다 |
 
 실제 리뷰 결과와 판정 표는 [샘플 출력](docs/sample-output.md)에 있다.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 테스트용 awk. FAKE_AWK_FAIL=docs면 docs scope의 금지 항목 검사(-v email=…로 부르는 awk)만 실패시키고
+# 테스트용 awk. FAKE_AWK_FAIL=docs면 docs scope의 금지 패턴 검사(패턴 파일을 첫 파일로 읽는 awk)만 실패시키고
 # 나머지는 진짜 awk(REAL_AWK)에 넘긴다. 설정 검사를 통과한 뒤에도 awk가 멈출 수 있는지 확인하는 데 쓴다.
-if [ "${FAKE_AWK_FAIL:-}" = docs ] && [[ " $* " == *" email="* ]]; then
+if [ "${FAKE_AWK_FAIL:-}" = docs ] && [[ "$*" == *"FILENAME == ARGV[1]"* ]]; then
     echo "awk: fatal: simulated regexp failure" >&2
     exit 2
 fi
