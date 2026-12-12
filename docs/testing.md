@@ -29,14 +29,9 @@ git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core.git 
 
 ## CI
 
-`.github/workflows/test.yml`이 테스트를 실행한다.
+`.github/workflows/test.yml`이 PR, `main`에 push, 수동 실행 때마다 `ubuntu-latest` · `windows-latest` · `macos-latest` 러너에서 테스트를 실행한다.
 
-| 언제 | 러너 |
-|---|---|
-| PR | `ubuntu-latest`, `windows-latest` |
-| `main`에 push, 수동 실행 | 위 두 러너와 `macos-latest` |
-
-macOS 러너는 비공개 저장소에서 사용량을 Linux의 10배로 센다. 그래서 PR에서는 돌리지 않는다. macOS에서는 bash와 coreutils만 Homebrew로 설치하고, sed · awk · touch 같은 나머지 명령은 macOS 기본(BSD) 명령으로 테스트한다. 테스트에는 GNU에만 있는 옵션(`sed -i`, `touch -d` 등)을 쓰지 않는다.
+macOS에서는 bash와 coreutils만 Homebrew로 설치하고, sed · awk · touch 같은 나머지 명령은 macOS 기본(BSD) 명령으로 테스트한다. 테스트에는 GNU에만 있는 옵션(`sed -i`, `touch -d` 등)을 쓰지 않는다.
 
 Windows용 테스트를 쓸 때는 다음을 지킨다.
 

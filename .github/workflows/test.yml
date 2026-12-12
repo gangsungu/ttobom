@@ -19,9 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 플러그인은 Windows(Git Bash)에서 주로 쓰므로 Linux와 함께 확인한다.
-        # macOS 러너는 비공개 저장소에서 사용량을 Linux의 10배로 센다. PR에서는 빼고 main push와 수동 실행에서만 돌린다.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # 플러그인은 Windows(Git Bash)에서 주로 쓰므로 Linux · macOS와 함께 확인한다.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:

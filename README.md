@@ -1,6 +1,6 @@
 # claude-kit
 
-Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 다른 모델로 교차 리뷰하는 `cross-review` 하나가 들어 있다. 리뷰어는 지금 Codex CLI를 쓴다.
+Claude Code 플러그인 모음이다. 지금은 Claude가 고친 코드를 다른 모델로 교차 리뷰하는 `cross-review` 하나가 들어 있다. 리뷰어는 지금 Codex CLI를 쓴다.
 
 > **베타(0.x)다.** 지금까지는 만든 사람 혼자 Windows에서 써 왔고, 이제 주변 개발자 몇 명과 시험한다. 설정 키와 동작이 버전마다 바뀔 수 있다.
 > 설치하기 전에 [데이터 흐름](#데이터-흐름)과 [쓰기 전에 알아 둘 것](#쓰기-전에-알아-둘-것)을 읽는다. 설치는 [시작하기](#시작하기), 끄는 방법은 [끄기와 제거](#끄기와-제거), 문제 보고는 [문제 보고](#문제-보고)에 있다.
@@ -143,7 +143,6 @@ hook은 세션을 시작한 폴더부터 상위 폴더로 올라가며 설정 �
 
 - bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`, GNU coreutils의 `timeout`
 - 로그인까지 마친 Codex CLI
-- 이 저장소의 읽기 권한. 비공개 저장소라서 저장소 소유자에게 권한을 받고, 그 계정으로 GitHub에 접근할 git 인증을 해 둔다
 
 | OS | 상태 |
 |---|---|
@@ -229,3 +228,7 @@ claude plugin update cross-review@claude-kit
 | [테스트](docs/testing.md) | bats 테스트 실행 방법과 범위, CI |
 | [2026-12-07 저장소 점검](docs/audits/2026-12-07-repository.md) | 보완 사항 19~26과 해결 여부 |
 | [2026-12-07 반박 분석](docs/audits/2026-12-07-rebuttal-analysis.md) | 반박한 지적 113건의 원인 |
+
+## 라이선스
+
+[MIT](LICENSE)
