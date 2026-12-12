@@ -23,7 +23,7 @@ claude plugin marketplace add gangsungu/claude-kit
 claude plugin install cross-review@claude-kit
 ```
 
-marketplace는 GitHub 저장소로 등록한다. 비공개 저장소이므로 PC에 이 저장소를 받을 수 있는 git 인증이 있어야 한다.
+marketplace는 GitHub 저장소로 등록한다.
 이 저장소를 받은 로컬 폴더는 marketplace로 등록하지 않는다. 로컬 폴더를 등록하면 세션이 스킬을 캐시가 아니라 그 폴더에서 바로 불러온다. 그 폴더에서 작업 브랜치로 바꾸면, 다른 프로젝트의 세션도 갱신 없이 작업 중인 코드를 쓴다([해결한 한계 30](limitations.md#해결한-한계)).
 
 두 명령은 user 스코프(기본값)로 실행한다. hook은 모든 프로젝트에서 실행되지만, 설정 파일을 찾지 못하면 jq도 부르지 않고 바로 끝난다. Windows 11과 Git Bash에서 hook 한 번에 약 0.15초, worktree에서는 약 0.19초 걸렸다.
@@ -73,6 +73,6 @@ claude plugin install cross-review@claude-kit
 
 ## 새 PC에서 시작하기
 
-1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 이 저장소는 비공개이므로 GitHub에 접근할 git 인증도 설정한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
+1. [요구 사항](#요구-사항)의 도구를 설치하고 Codex CLI에 로그인한다. 도구를 새로 설치했으면 Claude Code를 띄울 터미널 앱을 완전히 닫았다 다시 연다.
 2. [설치하기](#설치하기)의 두 명령으로 플러그인을 설치하고, Claude Code를 시작해 `claude plugin details cross-review@claude-kit`로 확인한다. Claude Code 안에서는 `/cross-review:version`으로 버전을 확인한다.
 3. 리뷰할 프로젝트마다 `/cross-review:setup`을 실행한다. 설정 파일을 `.gitignore`에 넣은 프로젝트는 설정이 다른 PC로 옮겨지지 않으므로 PC마다 다시 만든다. 설정을 커밋한 프로젝트는 저장소를 받으면 설정도 함께 온다.

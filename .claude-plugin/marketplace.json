@@ -4,7 +4,7 @@
     "name": "gangsungu"
   },
   "metadata": {
-    "description": "여러 프로젝트에서 같이 쓰는 개인 작업 방식(교차 리뷰 등)"
+    "description": "Claude Code 플러그인 모음. 지금은 교차 리뷰(cross-review) 하나가 들어 있다"
   },
   "plugins": [
     {
