@@ -1,4 +1,4 @@
-# work_claude_kit
+# claude-kit
 
 Claude Code에서 쓰는 개인 플러그인 모음이다. 지금은 Claude가 고친 코드를 다른 모델로 교차 리뷰하는 `cross-review` 하나가 들어 있다. 리뷰어는 지금 Codex CLI를 쓴다.
 
