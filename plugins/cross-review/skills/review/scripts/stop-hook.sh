@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stop hook: Claude가 응답을 마칠 때 이 세션이 편집 도구로 고친 파일을 scope별로 점검한다.
 # 프로젝트에 .claude/cross-review/config.json이 있을 때만 실행한다.
-# 직전 점검 이후 변경분이 달라진 scope만 다시 점검한다. 지적이 있는 결과만 Claude에게 넘기고,
+# 직전 점검 이후 변경분이 달라진 scope만 다시 점검하고, 리뷰어에게는 그 scope의 지난 성공 리뷰 뒤에 바뀐 부분만 보낸다.
+# 지난 성공 리뷰의 내용은 상태 폴더의 <저장소>.<scope>.snap에 남긴다(review.sh --snapshot). 지적이 있는 결과만 Claude에게 넘기고,
 # 지적 없음 · 실패 · 시간 부족은 사용자에게만 알린다(systemMessage). 알림 첫 줄에 결과를 쓴다.
 # 이 세션에서 [반박] · [보류]로 판정한 지적은 다음 리뷰 프롬프트에 붙인다.
 # CROSS_REVIEW_DRY_RUN=1이면 Codex를 호출하지 않고 지난 판정 행 수, 대상 파일, 변경분 해시만 출력한다(동작 확인용).
@@ -191,8 +192,13 @@ while IFS= read -r root; do
         fi
         # 같은 변경분을 매 턴 다시 리뷰하지 않도록 실행 전에 기록한다.
         printf '%s' "$fp" > "$state"
-        out="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --scope "$scope" --only "$only" ${args[@]+"${args[@]}"} "$base" 2> "$errf" | tail -n 1)"
+        # 지난 성공 리뷰 뒤에 바뀐 부분만 리뷰한다. 실패하면 기준이 그대로 남아, 다음 리뷰가 그 부분까지 함께 본다.
+        out="$(cd "$root" && bash "$SCRIPT_DIR/review.sh" --config "$CONFIG" --scope "$scope" --only "$only" \
+            --snapshot "$state.snap" ${args[@]+"${args[@]}"} "$base" 2> "$errf" | tail -n 1)"
         case "$out" in
+            EMPTY_DIFF)
+                # 지난 성공 리뷰 뒤에 바뀐 부분이 없다. 리뷰한 내용을 커밋했거나 그 내용으로 되돌려 해시만 바뀐 경우다.
+                ;;
             CLEAN)
                 OKS+=("$label $scope") ;;
             ""|"FAILED "*)
