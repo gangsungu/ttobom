@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 현재 저장소의 변경분을 scope별로 점검한다.
-# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [--verdicts <판정 파일> | --session <세션 ID>] [base-ref]
+# 사용법: review.sh [--fingerprint | --print-prompt] [--scope code|design|plan|docs] [--only <목록 파일>] [--config <config.json>] [--timeout <초>] [--verdicts <판정 파일> | --session <세션 ID>] [--snapshot <폴더>] [base-ref]
 #   code   (기본) 코드 변경을 Codex로 교차 리뷰한다. 문서(*.md, docs/)는 제외한다.
 #   design 설계 문서(paths.design)의 서술을 실제 코드와 대조한다(Codex).
 #   plan   계획서(paths.plan)를 코드 · 설계 문서 · 진행 이력과 대조한다(Codex). Stop hook에서는 실행하지 않는다.
@@ -17,8 +17,13 @@
 #                prompt-<scope>.md로 프롬프트를 바꿔 쓴 프로젝트에도 붙인다. 해시에는 넣지 않는다.
 # --session      세션 기록에서 이 세션의 판정 표 행을 직접 뽑아 --verdicts처럼 붙인다. 리뷰 스킬이 쓴다.
 #                세션 기록을 찾지 못하면 stderr에 경고를 적고 지난 판정 없이 리뷰한다. --verdicts와 함께 쓸 수 없다.
+# --snapshot     Stop hook이 쓴다. 이 폴더에 남긴 지난 성공 리뷰의 내용과 지금 내용을 비교해, 그 뒤에 바뀐 부분만 리뷰한다.
+#                리뷰가 성공하면(지적 없음 포함) 지금 내용을 새 기준으로 남긴다. 실패하면 기준을 그대로 둔다.
+#                기록이 없거나 읽지 못하면 base-ref 대비 diff 전체를 리뷰한다. 리뷰할 때만 쓰고 해시와 프롬프트 확인에는 쓰지 않는다.
+#                수동 리뷰는 이 옵션 없이 실행해 base-ref 대비 diff 전체를 본다.
 # base-ref      생략하면 HEAD다. 첫 커밋 전 저장소에서는 빈 트리와 비교해 스테이징한 파일도 리뷰한다.
 # 마지막 줄 출력: 결과 파일 경로 | FAILED <결과 파일 경로> | EMPTY_DIFF | CLEAN(docs scope에서 걸린 항목 없음)
+#                --snapshot을 주면 지난 성공 리뷰 뒤에 바뀐 부분이 없을 때도 EMPTY_DIFF다.
 # 설정 파일, 기준 커밋, git 명령에 문제가 있으면 위 출력 없이 stderr 첫 줄에 이유를 적고 2로 끝난다.
 set -uo pipefail
 
@@ -30,6 +35,7 @@ TIMEOUT=""
 VERDICTS=""
 SESSION_ID=""
 SESSION_SET=0
+SNAPSHOT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --fingerprint) MODE=fingerprint; shift ;;
@@ -41,6 +47,7 @@ while [ $# -gt 0 ]; do
         --verdicts) VERDICTS="$2"; shift 2 ;;
         # 스킬이 세션 ID를 치환하지 못해 빈 값을 넘긴 경우도 경고하도록, 옵션을 받았는지 따로 기록한다.
         --session) SESSION_ID="$2"; SESSION_SET=1; shift 2 ;;
+        --snapshot) SNAPSHOT="$2"; shift 2 ;;
         *) break ;;
     esac
 done
@@ -62,6 +69,8 @@ if [ ${#SCOPES[@]} -gt 1 ] && [ "$MODE" != fingerprint ]; then
     exit 2
 fi
 SCOPE="${SCOPES[0]}"
+# 해시는 지난 리뷰와 상관없이 누적 diff로 구한다(Stop hook은 이 해시로 다시 리뷰할지 정한다).
+[ "$MODE" = review ] || SNAPSHOT=""
 
 # Stop hook이 응답마다 실행하므로 프로그램을 덜 띄운다. Git Bash에서는 서브셸이나 dirname을 띄울 때마다 시간이 걸린다.
 # 절대 경로로 실행됐으면 스크립트 폴더를 문자열로 구한다.
@@ -84,6 +93,12 @@ fi
 if [ -n "$VERDICTS" ]; then
     [ -f "$VERDICTS" ] || { echo "--verdicts 판정 파일이 없다: $VERDICTS" >&2; exit 2; }
     VERDICTS="$(cd "$(dirname "$VERDICTS")" && pwd)/$(basename "$VERDICTS")"
+fi
+# 아래에서 git에 환경 변수로 넘기므로 Windows에서도 git이 읽는 D:/a/b 형식으로 바꾼다.
+if [ -n "$SNAPSHOT" ]; then
+    mkdir -p "$SNAPSHOT/objects" && SNAPSHOT="$(cd "$SNAPSHOT" && pwd)" \
+        || { echo "지난 리뷰 기록 폴더를 만들지 못했다: $SNAPSHOT" >&2; exit 2; }
+    SNAPSHOT="$(to_mixed "$SNAPSHOT")"
 fi
 
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 저장소 안에서 실행해야 한다" >&2; exit 2; }
@@ -252,8 +267,12 @@ only_filter() {
 }
 
 # SCOPE의 변경분을 DIFF에 만든다. git 명령이 실패하면 stderr 첫 줄에 이유를 적고 2로 끝낸다(exit).
+# --snapshot을 받았으면 diff는 만들지 않고 변경된 파일만 CHANGED에 모은다. diff는 snapshot_diff가 만든다.
+# PATHSPEC은 snapshot_diff도 쓴다.
 build_diff() {
-    local PATHSPEC=() NAMES FILES=() UNTRACKED f d err rc
+    local NAMES FILES=() UNTRACKED f d err rc
+    PATHSPEC=()
+    CHANGED=()
     case "$SCOPE" in
         code)   PATHSPEC=(. "${LOCK_EXCLUDES[@]}" ':(exclude)*.md' ':(exclude)docs') ;;
         design) PATHSPEC=("${DESIGN_PATHS[@]}") ;;
@@ -267,7 +286,7 @@ build_diff() {
     : > "$GIT_ERR"
 
     # 1) 추적 중인 파일의 변경
-    if [ -z "$ONLY" ]; then
+    if [ -z "$ONLY" ] && [ -z "$SNAPSHOT" ]; then
         git diff "$BASE" -- "${PATHSPEC[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
     else
         # scope 안에서 변경된 파일 중 목록에 있는 것만 diff한다.
@@ -276,7 +295,9 @@ build_diff() {
         NAMES="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" -- "${PATHSPEC[@]}" 2>> "$GIT_ERR")" \
             || git_fail "변경된 파일 목록을 만들지 못했다"
         [ -z "$NAMES" ] || mapfile -t FILES < <(printf '%s\n' "$NAMES" | only_filter)
-        if [ ${#FILES[@]} -gt 0 ]; then
+        if [ -n "$SNAPSHOT" ]; then
+            CHANGED=(${FILES[@]+"${FILES[@]}"})
+        elif [ ${#FILES[@]} -gt 0 ]; then
             git --literal-pathspecs diff "$BASE" -- "${FILES[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
         fi
     fi
@@ -295,6 +316,10 @@ build_diff() {
             [ -e "$f" ] || continue
             [ -r "$f" ] || { echo "새 파일의 diff를 만들지 못했다($f): 파일을 읽을 수 없다" >&2; exit 2; }
         fi
+        if [ -n "$SNAPSHOT" ]; then
+            CHANGED+=("$f")
+            continue
+        fi
         err="$(git diff --no-index /dev/null "$f" 2>&1 >> "$DIFF")"
         rc=$?
         if [ "$rc" -gt 1 ] || grep -qE '^(fatal|error):' <<< "$err"; then
@@ -303,6 +328,100 @@ build_diff() {
         fi
     done < <(printf '%s\n' "$UNTRACKED" | only_filter)
     return 0
+}
+
+# --snapshot 폴더의 git. 트리는 임시 index(SNAP_INDEX)로 만들고 새 object는 이 폴더에만 쓴다.
+# 저장소의 object는 읽기만 한다. 사용자의 index와 저장소의 object는 바뀌지 않는다(설계 결정 4와 같은 이유).
+snap_git() {
+    GIT_INDEX_FILE="$SNAP_INDEX" GIT_OBJECT_DIRECTORY="$SNAPSHOT/objects" \
+        GIT_ALTERNATE_OBJECT_DIRECTORIES="$ALT_OBJECTS" git "$@"
+}
+
+# 자동 리뷰(--snapshot)의 변경분을 DIFF에 만든다. 지난 성공 리뷰에서 본 내용(REF_TREE)과 지금 내용(NOW_TREE)을 비교한다.
+# - 지금 내용: base의 트리에 CHANGED의 지금 내용을 덮어쓴 트리. 리뷰가 성공하면 이것을 다음 기준으로 남긴다(save_snapshot).
+# - 기준: base의 트리에 지난 성공 리뷰에서 본 파일의 그때 내용을 덮어쓴 트리. 처음 리뷰하는 파일은 base의 내용이다.
+#   지난 리뷰 뒤에 base에서 내용이 바뀐 파일(일부만 커밋, 브랜치 전환, pull)은 그때 내용을 지금 base에 맞출 수 없어
+#   base의 내용을 기준으로 둔다. 그 파일은 diff 전체를 다시 리뷰한다. 덜 보내는 쪽으로 틀리지 않게 하려는 것이다.
+# 지난 기록이 없거나 읽지 못하면 base 대비 diff 전체가 된다. 지난 기록과 비교했으면 SINCE_LAST=1이다.
+snapshot_diff() {
+    local line prev_tree="" prev_base="" path meta mode sha prev=() kept=() objects
+    local -A moved=()
+    objects="$(git rev-parse --path-format=absolute --git-path objects 2>> "$GIT_ERR")" \
+        || git_fail "저장소의 object 폴더를 찾지 못했다"
+    # 이 변수는 경로를 구분자(Windows는 ;, 그 밖에는 :)로 나눠 읽는다. 경로에 구분자가 있어도 잘리지 않게 따옴표로 감싼다.
+    objects="${objects//\\/\\\\}"
+    ALT_OBJECTS="\"${objects//\"/\\\"}\""
+    BASE_TREE="$(git rev-parse --verify -q "$BASE^{tree}" 2>> "$GIT_ERR")" || git_fail "기준 커밋의 트리를 찾지 못했다"
+
+    SNAP_INDEX="$TMP_DIR/index-now"
+    snap_git read-tree "$BASE_TREE" 2>> "$GIT_ERR" || git_fail "지금 내용을 기록하지 못했다"
+    if [ ${#CHANGED[@]} -gt 0 ]; then
+        snap_git --literal-pathspecs add -A -- "${CHANGED[@]}" 2>> "$GIT_ERR" || git_fail "지금 내용을 기록하지 못했다"
+    fi
+    NOW_TREE="$(snap_git write-tree 2>> "$GIT_ERR")" || git_fail "지금 내용을 기록하지 못했다"
+
+    REF_TREE="$BASE_TREE"
+    SINCE_LAST=0
+    # 기록은 "tree <지금 내용>", "base <그때 base의 트리>" 두 줄 뒤에 그때 리뷰한 파일을 한 줄에 하나씩 적는다.
+    if [ -s "$SNAPSHOT/snapshot" ]; then
+        {
+            IFS= read -r line; prev_tree="${line#tree }"
+            IFS= read -r line; prev_base="${line#base }"
+            mapfile -t prev
+        } < "$SNAPSHOT/snapshot"
+    fi
+    # 기록을 읽지 못하면(object가 지워졌거나 기록이 깨졌으면) base 대비 전체를 리뷰한다.
+    if [ ${#prev[@]} -gt 0 ] && [ "$prev_base" != "$BASE_TREE" ]; then
+        if snap_git --literal-pathspecs diff-tree -r --no-renames --name-only -z "$prev_base" "$BASE_TREE" -- "${prev[@]}" \
+                > "$TMP_DIR/moved" 2>/dev/null; then
+            while IFS= read -r -d '' path; do moved[$path]=1; done < "$TMP_DIR/moved"
+        else
+            prev=()
+        fi
+    fi
+    for path in ${prev[@]+"${prev[@]}"}; do
+        [ -n "${moved[$path]:-}" ] || kept+=("$path")
+    done
+    if [ ${#kept[@]} -gt 0 ]; then
+        # base와 그때 내용이 다른 파일만 index에 덮어쓴다. 그때 없던 파일(모드 0)은 index에서 지운다.
+        SNAP_INDEX="$TMP_DIR/index-ref"
+        if snap_git read-tree "$BASE_TREE" 2>/dev/null \
+            && snap_git --literal-pathspecs diff-tree -r --no-renames -z "$BASE_TREE" "$prev_tree" -- "${kept[@]}" \
+                > "$TMP_DIR/kept" 2>/dev/null \
+            && while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+                   read -r _ mode _ sha _ <<< "$meta"
+                   printf '%s %s\t%s\0' "$mode" "$sha" "$path"
+               done < "$TMP_DIR/kept" | snap_git update-index -z --index-info 2>/dev/null \
+            && line="$(snap_git write-tree 2>/dev/null)"; then
+            REF_TREE="$line"
+            SINCE_LAST=1
+        fi
+    fi
+
+    : > "$DIFF"
+    snap_git diff "$REF_TREE" "$NOW_TREE" -- "${PATHSPEC[@]}" > "$DIFF" 2>> "$GIT_ERR" || git_fail "변경분을 만들지 못했다"
+}
+
+# 리뷰가 성공했거나 지난 성공 리뷰 뒤에 바뀐 부분이 없으면, 지금 내용을 다음 자동 리뷰의 기준으로 남긴다.
+# 기록을 남기지 못해도 리뷰 결과는 그대로 낸다. 다음 자동 리뷰가 지난 기준과 비교해 더 많이 보낼 뿐이다.
+save_snapshot() {
+    [ -n "$SNAPSHOT" ] || return 0
+    {
+        printf 'tree %s\nbase %s\n' "$NOW_TREE" "$BASE_TREE"
+        [ ${#CHANGED[@]} -eq 0 ] || printf '%s\n' "${CHANGED[@]}"
+    } > "$SNAPSHOT/snapshot.new" && mv -f "$SNAPSHOT/snapshot.new" "$SNAPSHOT/snapshot" \
+        || echo "경고: 지난 리뷰 기록을 남기지 못했다: $SNAPSHOT" >&2
+}
+
+# 자동 리뷰에서 지난 기록과 비교했으면 diff가 지난 리뷰 뒤의 변경분이라고 리뷰어에게 알린다.
+since_last_section() {
+    [ "${SINCE_LAST:-0}" = 1 ] || return 0
+    cat <<'EOF'
+
+## 이번 diff의 범위
+이 diff는 이 세션의 지난 리뷰 뒤에 바뀐 부분이다. 여기에 없는 이 세션의 변경은 지난 리뷰에서 이미 봤다.
+바뀐 줄의 앞뒤 맥락이 필요하면 저장소의 파일을 직접 읽는다.
+EOF
 }
 
 # scope를 여럿 받은 --fingerprint. scope마다 따로 실행하던 때처럼 한 scope의 실패가 다른 scope의 결과를 막지 않도록,
@@ -328,6 +447,17 @@ if [ "$MODE" = fingerprint ] && [ ${#SCOPES[@]} -gt 1 ]; then
 fi
 
 build_diff
+if [ -n "$SNAPSHOT" ]; then
+    # base 대비 변경이 없으면 해시와 같이 EMPTY_DIFF다. 지난 기준은 그대로 둔다.
+    [ ${#CHANGED[@]} -gt 0 ] || { echo "EMPTY_DIFF"; exit 0; }
+    snapshot_diff
+    if [ ! -s "$DIFF" ]; then
+        # 지난 성공 리뷰 뒤에 바뀐 부분이 없다(리뷰한 내용을 커밋했거나 그 내용으로 되돌렸다). 지금 내용을 기준으로 남긴다.
+        save_snapshot
+        echo "EMPTY_DIFF"
+        exit 0
+    fi
+fi
 [ -s "$DIFF" ] || { echo "EMPTY_DIFF"; exit 0; }
 [ "$MODE" = fingerprint ] && { sha256sum "$DIFF" | cut -d' ' -f1; exit 0; }
 
@@ -372,10 +502,11 @@ if [ "$SCOPE" = docs ]; then
         printf '문서 검사를 끝내지 못했다: %s\n' "$(head -n 1 "$CHECK_ERR" | tr -d '\r')" >&2
         exit 2
     }
-    [ -n "$HITS" ] || { echo "CLEAN"; exit 0; }
+    [ -n "$HITS" ] || { save_snapshot; echo "CLEAN"; exit 0; }
     reserve_out
     cp "$DIFF" "$STEM.diff"
     printf '%s\n' "$HITS" > "$OUT"
+    save_snapshot
     echo "$OUT"
     exit 0
 fi
@@ -413,7 +544,7 @@ for a in ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"}; do
             exit 0 ;;
     esac
 done
-{ build_prompt; prior_verdicts_section; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
+{ build_prompt; prior_verdicts_section; since_last_section; printf '\n\n--- DIFF ---\n'; cat "$DIFF"; } \
   | timeout "$TIMEOUT" codex exec -s read-only -c 'approval_policy="never"' ${CODEX_ARGS[@]+"${CODEX_ARGS[@]}"} - > "$OUT" 2> "$ERR"
 rc=$?
 # 시간 초과(124)나 오류로 끝났거나 결과가 비었으면 실패로 알린다.
@@ -422,4 +553,5 @@ if [ "$rc" -ne 0 ] || [ ! -s "$OUT" ]; then
     echo "FAILED $OUT"
     exit 0
 fi
+save_snapshot
 echo "$OUT"

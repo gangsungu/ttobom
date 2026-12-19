@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Stop hook과 SessionStart hook. 알림 형식, 같은 변경분 건너뛰기, 실패 재시도, 시간 부족 미루기,
+# Stop hook과 SessionStart hook. 알림 형식, 같은 변경분 건너뛰기, 지난 성공 리뷰 뒤에 바뀐 부분만 보내기, 실패 재시도, 시간 부족 미루기,
 # 세션 기록으로 고친 파일 거르기, 지난 판정 전달, base=session, worktree 설정 탐색을 확인한다.
 # codex는 fakes/codex로 바꿔 실행한다.
 
@@ -63,6 +63,147 @@ code_state() {
     run -0 --separate-stderr hook stop-hook
     [ "$(field .decision)" = block ]
     [ "$(codex_calls)" -eq 2 ]
+}
+
+@test "두 번째 리뷰부터는 지난 성공 리뷰 뒤에 바뀐 부분만 보낸다" {
+    export FAKE_CODEX=none
+    printf 'x\n' > "$REPO/새 파일.js"
+    write_transcript "$(top "$REPO")/app.js" "$(top "$REPO")/새 파일.js"
+    run -0 --separate-stderr hook stop-hook
+    grep -qx '+b' "$FAKE_LOG/codex-stdin"
+    grep -qx '+x' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '## 이번 diff의 범위' "$FAKE_LOG/codex-stdin"
+
+    # 지적이 없어 주석만 고친 응답: 고친 파일의 고친 줄만 보낸다.
+    printf '// c\n' >> "$REPO/새 파일.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(message)" = "교차 리뷰: 지적 없음(repo code)" ]
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '## 이번 diff의 범위' "$FAKE_LOG/codex-stdin"
+    grep -qx '+// c' "$FAKE_LOG/codex-stdin"
+    run -1 grep -E '^\+(b|x)$|app\.js' "$FAKE_LOG/codex-stdin"
+}
+
+@test "리뷰가 실패하면 기준을 그대로 두어, 다음 리뷰가 지난 성공 리뷰 뒤의 변경을 모두 보낸다" {
+    export FAKE_CODEX=none
+    run -0 --separate-stderr hook stop-hook
+    printf 'c\n' >> "$REPO/app.js"
+    export FAKE_CODEX=fail
+    run -0 --separate-stderr hook stop-hook
+    run -0 --separate-stderr hook stop-hook
+    [[ "$(message)" == *"- repo code: 리뷰가 다시 실패했다("* ]]
+
+    printf 'd\n' >> "$REPO/app.js"
+    export FAKE_CODEX=none
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 4 ]
+    grep -qx '+c' "$FAKE_LOG/codex-stdin"
+    grep -qx '+d' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '+b' "$FAKE_LOG/codex-stdin"
+}
+
+@test "리뷰한 내용을 커밋만 했으면 다시 리뷰하지 않는다" {
+    export FAKE_CODEX=none
+    printf 'x\n' > "$REPO/lib.js"
+    write_transcript "$(top "$REPO")/app.js" "$(top "$REPO")/lib.js"
+    run -0 --separate-stderr hook stop-hook
+    # 리뷰한 두 파일 가운데 하나만 커밋하면 base 대비 diff의 해시는 바뀌지만, 리뷰하지 않은 내용은 없다.
+    git -C "$REPO" commit -qm app app.js
+    run -0 --separate-stderr hook stop-hook
+    [ -z "$output" ]
+    [ "$(codex_calls)" -eq 1 ]
+
+    printf 'y\n' >> "$REPO/lib.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '+y' "$FAKE_LOG/codex-stdin"
+    run -1 grep -E '^\+(b|x)$' "$FAKE_LOG/codex-stdin"
+}
+
+@test "지난 리뷰 뒤에 기준 커밋에서 내용이 바뀐 파일은 남은 diff 전체를 다시 리뷰한다" {
+    export FAKE_CODEX=none
+    printf 'c\n' >> "$REPO/app.js"
+    run -0 --separate-stderr hook stop-hook
+    # 리뷰한 변경 가운데 b만 커밋한다. 그때 리뷰한 내용을 지금 base에 맞출 수 없으므로 남은 c를 다시 보낸다.
+    cp "$REPO/app.js" "$BATS_TEST_TMPDIR/app.js"
+    printf 'a\nb\n' > "$REPO/app.js"
+    git -C "$REPO" commit -qam part
+    cp "$BATS_TEST_TMPDIR/app.js" "$REPO/app.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '+c' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '+b' "$FAKE_LOG/codex-stdin"
+}
+
+@test "지난 리뷰 기록을 읽지 못하면 diff 전체를 보낸다" {
+    export FAKE_CODEX=none
+    run -0 --separate-stderr hook stop-hook
+    rm -rf "$CLAUDE_PLUGIN_DATA/state/$SESSION"/*.code.snap/objects
+    printf 'c\n' >> "$REPO/app.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '+b' "$FAKE_LOG/codex-stdin"
+    grep -qx '+c' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '## 이번 diff의 범위' "$FAKE_LOG/codex-stdin"
+}
+
+@test "worktree에서도 지난 성공 리뷰 뒤에 바뀐 부분만 보낸다" {
+    export FAKE_CODEX=none
+    git -C "$REPO" worktree add -q "$BATS_TEST_TMPDIR/wt" -b feature
+    PROJECT="$BATS_TEST_TMPDIR/wt"
+    printf 'w\n' >> "$PROJECT/app.js"
+    write_transcript "$(top "$PROJECT")/app.js"
+    run -0 --separate-stderr hook stop-hook
+    printf 'v\n' >> "$PROJECT/app.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '+v' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '+w' "$FAKE_LOG/codex-stdin"
+}
+
+@test "수동 리뷰는 자동 리뷰의 기준과 상관없이 diff 전체를 보낸다" {
+    export FAKE_CODEX=none
+    run -0 --separate-stderr hook stop-hook
+    printf 'c\n' >> "$REPO/app.js"
+    run -0 review
+    grep -qx '+b' "$FAKE_LOG/codex-stdin"
+    grep -qx '+c' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '## 이번 diff의 범위' "$FAKE_LOG/codex-stdin"
+
+    # 수동 리뷰는 자동 리뷰의 기준을 바꾸지 않는다.
+    run -0 --separate-stderr hook stop-hook
+    grep -qx '+c' "$FAKE_LOG/codex-stdin"
+    run -1 grep -qx '+b' "$FAKE_LOG/codex-stdin"
+}
+
+@test "자동 리뷰는 사용자의 index와 저장소의 object를 바꾸지 않는다" {
+    export FAKE_CODEX=none
+    printf 'n\n' > "$REPO/new.js"
+    write_transcript "$(top "$REPO")/app.js" "$(top "$REPO")/new.js"
+    git -C "$REPO" add app.js
+    printf 'c\n' >> "$REPO/app.js"
+    local index objects
+    index="$(git -C "$REPO" ls-files -s)"
+    objects="$(cd "$REPO/.git/objects" && find . -type f | LC_ALL=C sort)"
+    run -0 --separate-stderr hook stop-hook
+    printf 'd\n' >> "$REPO/new.js"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(codex_calls)" -eq 2 ]
+    grep -qx '+d' "$FAKE_LOG/codex-stdin"
+    [ "$(git -C "$REPO" ls-files -s)" = "$index" ]
+    [ "$(cd "$REPO/.git/objects" && find . -type f | LC_ALL=C sort)" = "$objects" ]
+}
+
+@test "docs scope도 지난 성공 검사 뒤에 추가된 줄만 검사한다" {
+    set_config '{"stopScopes": ["docs"], "forbidden": [{"label": "내부 주소", "pattern": "internal[.]example"}]}'
+    printf 'host internal.example\n' > "$REPO/README.md"
+    write_transcript "$(top "$REPO")/README.md"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(field .decision)" = block ]
+
+    printf 'more\n' >> "$REPO/README.md"
+    run -0 --separate-stderr hook stop-hook
+    [ "$(message)" = "교차 리뷰: 지적 없음(repo docs)" ]
 }
 
 @test "리뷰가 실패하면 다음 Stop에서 한 번 더 시도하고, 또 실패하면 알린 뒤 멈춘다" {
