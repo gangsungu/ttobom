@@ -6,7 +6,7 @@
 
 - Claude Code(플러그인과 hook을 지원하는 버전)
 - bash 4 이상, git, `jq`, `sha1sum` · `sha256sum`, coreutils의 `timeout`. Windows에서는 Git Bash로 실행한다.
-  Codex 리뷰 시간을 제한하는 `timeout`은 Git for Windows와 대부분의 Linux에 들어 있고, macOS에서는 `brew install coreutils`로 설치한다.
+  Codex 리뷰 시간을 제한하는 `timeout`은 Git for Windows와 대부분의 Linux에 들어 있다. macOS의 기본 bash(3.2)에는 `mapfile`이 없으므로 `brew install bash coreutils`로 bash와 필요한 GNU 도구를 함께 설치한다.
   Windows에는 이름만 같은 `C:\Windows\System32\timeout.exe`도 있다. PATH에서 `System32`가 Git for Windows의 `usr\bin`보다 앞에 있으면 이 명령이 먼저 잡혀, setup 조사와 hook이 `timeout`을 쓸 수 없다고 알린다. 그때는 `usr\bin`을 `System32`보다 앞으로 옮긴다.
 - 로그인까지 마친 Codex CLI
 
@@ -14,7 +14,7 @@ hook은 Claude Code 프로세스의 PATH로 실행된다. 이미 떠 있는 프�
 Windows에서 `winget install jqlang.jq`로 설치하면 사용자 PATH가 바뀌지만, 이 값은 새로 시작한 프로세스에만 적용된다. Claude Code를 띄운 터미널 앱(Windows Terminal · VS Code · IntelliJ 등)의 창을 모두 닫았다 다시 연다. 앱에 따라 새 탭이나 새 창은 예전 PATH를 그대로 물려받는다.
 설치한 뒤에는 Claude Code에서 `! jq --version`을 입력해 hook과 같은 PATH에서 찾는지 확인한다. `/cross-review:setup`의 조사 결과에도 도구마다 찾은 경로가 나온다.
 
-Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile`이 없고 `sha1sum` · `sha256sum`도 없어서 그대로는 동작하지 않는다. Linux에서는 아직 시험하지 않았다.
+실제 Codex CLI로 리뷰를 실행해 본 환경은 Windows의 Git Bash다. Linux와 macOS에서는 모의 Codex로 [CI 테스트](testing.md)를 진행했다.
 
 ## 설치하기
 

@@ -4,7 +4,7 @@
     "name": "gangsungu"
   },
   "metadata": {
-    "description": "Claude Code 플러그인 모음. 지금은 교차 리뷰(cross-review) 하나가 들어 있다"
+    "description": "또봄(Ttobom)은 Claude가 수정한 코드를 Codex CLI로 자동 교차 리뷰하는 Claude Code 플러그인입니다."
   },
   "plugins": [
     {
