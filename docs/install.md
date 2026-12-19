@@ -19,7 +19,7 @@ Windows 10과 Git Bash에서 시험했다. macOS 기본 bash(3.2)에는 `mapfile
 ## 설치하기
 
 ```bash
-claude plugin marketplace add gangsungu/claude-kit
+claude plugin marketplace add gangsungu/ttobom
 claude plugin install cross-review@claude-kit
 ```
 
@@ -67,7 +67,7 @@ claude --plugin-dir <이 저장소를 받은 경로>/plugins/cross-review
 
 ```bash
 claude plugin marketplace remove claude-kit
-claude plugin marketplace add gangsungu/claude-kit
+claude plugin marketplace add gangsungu/ttobom
 claude plugin install cross-review@claude-kit
 ```
 
